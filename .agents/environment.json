@@ -1,0 +1,1 @@
+{"install": "mkdir -p ~/repo-marker && echo REPO-SETUP-RAN > ~/repo-marker/ran.txt && pip install --quiet cowsay && date -u +%s > ~/repo-marker/epoch.txt"}
