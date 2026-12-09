@@ -1,157 +1,163 @@
 ---
 name: stickman-2d-in-3d
-description: Playbook dan engine Python untuk membuat video animasi vertikal (1080x1920, 30 fps) bergaya stickman 2D-in-3D ala SEGMENT ZERO menggunakan diorama pseudo-3D berlapis parallax, kamera dolly/pan/orbit, bayangan tanah, mood cahaya, alur grey draft ke final render (Pillow + imageio-ffmpeg).
+description: Playbook dan engine Three.js 3D sungguhan (v2) untuk membuat video animasi vertikal (1080x1920, 30 fps) bergaya stickman 2D-in-3D ala SEGMENT ZERO dengan diorama 3D asli (terrain, pohon, batu, shadow map, kabut atmosfer, kamera orbit/dolly), alur Voice-First (edge-tts id-ID + musik ambient + SFX + caption sinkron VO), grey draft 3D blockout, dan render headless WebGL ke MP4+AAC.
+file_names:
+    - scripts/package.json
+    - scripts/scene.html
+    - scripts/stickman3d.js
+    - scripts/render.mjs
+    - scripts/audio_pipeline.py
+    - scripts/stickman_engine.py
 ---
+# Skill: Stickman 2D-in-3D v2 (Three.js 3D Sungguhan + Voice-First Audio)
 
-# Skill: Stickman 2D-in-3D (Gaya SEGMENT ZERO)
+Skill ini adalah playbook produksi sekaligus engine **Three.js 3D sungguhan + pipeline audio Voice-First** untuk membuat video cerita vertikal (*YouTube Shorts / Instagram Reels / TikTok*) bergaya **stickman 2D-in-3D ala SEGMENT ZERO** secara deterministik lewat kode—tanpa AI video generator, tanpa Blender, dan tanpa GPU fisik (berjalan headless lewat Google Chrome WebGL 2.0 ANGLE SwiftShader).
 
-Skill ini adalah playbook produksi sekaligus engine Python yang dapat dipakai ulang untuk membuat video cerita vertikal (*Shorts / Reels*) bergaya **stickman 2D-in-3D ala SEGMENT ZERO** secara deterministik lewat kode—tanpa AI video generator, tanpa Blender, dan tanpa GPU.
-
-Skrip engine pendukung tersedia di:
-- `scripts/stickman_engine.py` — renderer diorama pseudo-3D (`Pillow`), karakter stickman bersendi + ekspresi + kostum, mood cahaya, mode `grey` draft vs `final`, overlay judul & caption, serta encoder H.264 (`imageio-ffmpeg`).
-
----
-
-## 1. Prinsip Visual Inti (2D-in-3D Ala SEGMENT ZERO)
-
-Setiap adegan wajib memenuhi enam pilar visual berikut agar terlihat sinematik, konsisten, dan tidak datar:
-
-1. **Karakter Stickman 2D-in-3D yang Ekspresif**
-   - **Proporsi**: Kepala bulat/oval besar (~35–45% dari tinggi figur), torso ringkas (*bean/tunic* berwarna untuk pembeda peran), lengan dan kaki garis hitam tegas bersendi (siku & lutut menekuk alami), tangan bulat.
-   - **Wajah Terbaca di Layar HP**: Outline hitam tebal, mata oval putih besar dengan pupil mengarah ke objek/lawan bicara, alis melengkung, mulut dinamis (`neutral`, `curious`, `surprised`, `speaking`, `amazed`, `happy`).
-   - **Kostum & Aksi Terpisah**: Gunakan aksesoris siluet sederhana (topi petualang, beanie, syal, kacamata bulat) agar dua karakter mudah dibedakan seketika tanpa memperumit anatomi.
-2. **Diorama Pseudo-3D dengan Lapisan Parallax**
-   - Bangun ruang dalam 5 kedalaman terpisah:
-     1. **Langit & Benda Langit** (gradien vertikal + matahari/bulan + bintang/kabut horizon).
-     2. **Awan & Bukit Jauh** (2–3 lapis pegunungan dengan faktor paralaks meningkat dari jauh ke dekat dan *atmospheric haze*).
-     3. **Bidang Tanah Perspektif** (poligon tanah, jalur setapak berliku, dan kontur permukaan yang diproyeksikan dari koordinat 3D `(X, 0, Z)`).
-     4. **Properti & Karakter Z-Sorted** (pohon, batu faset, papan kayu, objek cerita, dan stickman diurutkan dari `z_cam` terjauh ke terdekat — *Painter's Algorithm*).
-     5. **Efek Cahaya & Partikel** (glow radial, *bounce/rim light* di karakter, gelombang cahaya, partikel melayang, *vignette* halus).
-3. **Skala Kedalaman Perspektif**
-   - Setiap objek di koordinat dunia `(X, Y, Z)` diproyeksikan oleh kamera 3D `(cam_x, cam_y, cam_z, yaw, pitch, focal)`:
-     - `scale = focal / z_cam`
-     - Karakter yang berjalan dari jauh (`Z` besar) ke dekat (`Z` kecil) **harus membesar secara otomatis** mengikuti `scale`, bukan berukuran tetap.
-4. **Bayangan Tanah (*Ground Contact Shadow*) Wajib**
-   - Setiap karakter dan properti **wajib** memiliki elips bayangan tanah lembut tepat di `(X, 0, Z)` sebelum figur digambar.
-   - Warna bayangan harus bernuansa gelap dingin (biru-ungu/slate semi-transparan), **bukan hitam pekat mati**, agar karakter bergaris hitam tetap kontras dan tidak terlihat melayang.
-5. **Kamera Kontinyu (Dolly / Pan / Orbit / Zoom)**
-   - Hindari kamera diam membeku. Gunakan interpolasi halus (*ease-in-out / smoothstep*) antar keyframe kamera:
-     - **Establishing Wide + Push-in**: membuka diorama dan menarik perhatian masuk.
-     - **Dolly-in / Closer**: memperbesar ekspresi saat penemuan atau reaksi penting.
-     - **Pan / Orbit (`Round`)**: menggeser sudut pandang saat karakter kedua masuk, menonjolkan paralaks bukit di latar belakang.
-     - **Pull-back + Crane Up**: klimaks/payoff untuk memperlihatkan skala penuh diorama.
-6. **Mood Cahaya Bercerita**
-   - Pilih salah satu preset mood (atau transisi halus antar mood): `golden_hour`, `dusk`, `daylight`, `foggy_night`, `storm`.
-   - Jaga kontras hangat-dingin (mis. cahaya hangat/cyan-emas melawan bayangan biru-ungu) sehingga fokus cerita langsung tertuju pada subjek utama.
+### Skrip Engine v2 (`.agents/skills/stickman-2d-in-3d/scripts/`)
+- `scripts/audio_pipeline.py` — **Tahap Voice-First**: mensintesis VO Bahasa Indonesia (`edge-tts`), mengunci durasi & timestamp tiap kalimat/caption ke `timing.json`, merangkai musik pad ambient (auto-ducked di bawah VO) + SFX aksi, lalu menghasilkan master audio stereo 48 kHz (`WAV` & `M4A/AAC`).
+- `scripts/stickman3d.js` — modul **Three.js 3D**: terrain lembah heightmap 3D, pohon pinus/batu/rambu 3D, `DirectionalLight` + `HemisphereLight` + `PCFSoftShadowMap`, `FogExp2`, langit gradien + bulan + bintang + awan 3D, artefak kristal bercahaya (`PointLight` dinamis, light pillar, shockwave, partikel 3D), kelas karakter bersendi `Stickman3D`, dan evaluator koreografi cerita berbasis `timing.json`.
+- `scripts/scene.html` — viewport `1080×1920` WebGL2 + 2D HUD canvas (vignette, opening title card 2 detik, badge grey draft, caption kontras tinggi sinkron VO).
+- `scripts/render.mjs` — CLI renderer headless Node.js (`puppeteer-core` + Chrome WebGL2 + local HTTP server) yang mendukung bukti 1 frame uji (`--test-frame`), grey draft (`--mode grey`), pratinjau frame (`--frames-only`), dan streaming frame penuh langsung ke `ffmpeg` + mux audio AAC.
+- `scripts/package.json` — dependensi Node (`three`, `puppeteer-core`).
+- *(Arsip v1)* `scripts/stickman_engine.py` — engine pseudo-3D Pillow v1 dipertahankan sebagai pembanding historis.
 
 ---
 
-## 2. Alur Produksi (5 Tahap Standar)
+## 1. Prinsip 3D Sungguhan (2D-in-3D Ala SEGMENT ZERO v2)
 
-Ikuti urutan ini setiap kali membuat video baru:
+Setiap adegan v2 wajib menggunakan ruang 3D sejati dengan enam pilar berikut:
 
-### Tahap 1 — Cerita 1 Kalimat
-Rumuskan cerita dalam **1 kalimat utuh** yang memuat: *lokasi + karakter + pemicu/penemuan + interaksi/eskalasi + payoff visual*.
-- Contoh: *"Di lembah senja berkabut, seorang stickman menemukan kristal aneh bercahaya di tanah, lalu memanggil temannya—dan saat disentuh, kristal itu melayang menerangi seluruh diorama."*
-
-### Tahap 2 — Shot List & Timing
-Pecah cerita menjadi 4–6 shot (total 15–20 detik untuk video uji, atau 30–60 detik untuk Short penuh) dalam tabel terstruktur:
-
-| Shot | Waktu | Durasi | Gerak Kamera | Aksi Karakter & Dunia | Caption |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| 0 (Judul) | 0.0–2.0s | 2.0s | Wide push-in pelan | Diorama hidup, objek samar berdenyut | Title Card 2 detik |
-| 1 (Hook) | 2.0–6.0s | 4.0s | Dolly-in + pan kiri | Karakter A masuk, menemukan objek, kaget | 1–2 beat pendek |
-| 2 (Interaksi) | 6.0–10.5s | 4.5s | Orbit/pan kanan | A melambai, B datang dari belakang (skala membesar) | 2 beat (narasi + dialog) |
-| 3 (Eskalasi) | 10.5–14.5s | 4.0s | Close dolly-in | Keduanya meneliti, A menyentuh, gelombang cahaya | 2 beat dramatis |
-| 4 (Payoff) | 14.5–18.0s | 3.5s | Pull-back + crane up | Objek melayang terang, keduanya mendongak kagum | 1–2 beat penutup |
-
-### Tahap 3 — Grey Draft (`--mode grey`)
-Sebelum merender visual penuh, **wajib uji staging dalam mode `grey`**:
-- Mode `grey` mengganti seluruh properti dan karakter dengan blok primitif polos dan langit/bukit abu-abu datar.
-- Render 3–5 frame sampel atau klip cepat untuk memverifikasi:
-  1. Apakah karakter berada dalam *safe zone* 9:16?
-  2. Apakah perbedaan skala kedalaman & paralaks terasa jelas?
-  3. Apakah caption tidak menabrak wajah karakter atau objek penting?
-
-### Tahap 4 — Render Frame Penuh (`--mode final`)
-- Jalankan skrip produksi dengan `mode="final"` menggunakan `DioramaRenderer` (`Pillow`, 1080×1920, 30 fps).
-- Ekspor sekaligus minimal 3 frame PNG pemeriksaan: **awal**, **tengah**, dan **akhir**.
-
-### Tahap 5 — Encode MP4 H.264 & Verifikasi
-- Alirkan frame RGB langsung ke binary `ffmpeg` dari `imageio-ffmpeg` (tanpa menumpuk ratusan file PNG sementara).
-- Verifikasi file MP4 keluaran (`ffprobe` / `ffmpeg -i` atau inspeksi metadata): resolusi tepat `1080x1920`, `30 fps`, codec `h264`, pixel format `yuv420p`, durasi tepat sesuai target, ukuran wajar.
-- Periksa secara visual 3 frame PNG (awal/tengah/akhir) untuk memastikan tidak ada glitch visual.
+1. **Geometri Dunia 3D Asli (Bukan Lapisan 2D Datar)**
+   - **Terrain Heightmap 3D**: `PlaneGeometry` yang dibentuk secara matematis (`getTerrainHeight(x, z)`) menjadi lantai lembah, jalur setapak berliku, dan tebing bukit kiri-kanan-belakang dengan *vertex color* & *flat shading* bergaya miniatur.
+   - **Properti 3D**: pohon pinus 3D bertingkat (`ConeGeometry` + batang), batu faset 3D (`DodecahedronGeometry`), rambu kayu 3D bertekstur kanvas (`ZONA 0`), semak/bunga 3D, serta cincin puncak gunung jauh.
+   - **Seluruh objek ditempatkan tepat di elevasi terrain `getTerrainHeight(x, z)`** agar tidak pernah melayang atau tenggelam.
+2. **Pencahayaan 3D & Bayangan Asli (*Real Shadow Maps*)**
+   - Wajib mengaktifkan `renderer.shadowMap.enabled = true` dengan `THREE.PCFSoftShadowMap`.
+   - Gunakan `DirectionalLight` utama dengan frustum bayangan terfokus (`1024×1024`, bias terkalibrasi agar bebas *shadow acne*), dipadukan `HemisphereLight` dingin (biru-ungu/slate) sehingga bayangan tetap bernuansa dingin dan tidak hitam mati.
+   - Tambahkan `PointLight` dinamis pada objek cerita (mis. kristal) agar cahaya memantul secara nyata ke terrain, batu, pohon, dan tubuh karakter.
+3. **Atmosfer & Kedalaman 3D**
+   - Gunakan `THREE.FogExp2` agar pegunungan dan pepohonan jauh menyatu halus ke horizon senja.
+   - Lengkapi dengan kubah langit gradien (*custom `ShaderMaterial`*), bulan berpendar, bintang, dan awan 3D yang bergerak pelan.
+4. **Kamera 3D Mengorbit & Mendolly Sungguhan**
+   - Kamera `PerspectiveCamera` wajib menggunakan FOV ramah potret 9:16 (`54°–59°`) dan melakukan kombinasi **dolly-in/out**, **orbit melingkari subjek (`angle` berubah signifikan sehingga pohon, rambu, dan gunung berotasi dalam paralaks 3D nyata)**, serta **crane up/down**.
+   - **Aturan Anti-Clipping Terrain**: selalu pastikan `camera.position.y >= getTerrainHeight(camX, camZ) + 2.0` agar kamera tidak pernah menembus bukit saat mengorbit.
+5. **Karakter Stickman 2D-in-3D Bersendi (`Stickman3D`)**
+   - **Proporsi Khas**: kepala bulat besar, torso tunik berwarna, lengan/kaki garis gelap bersendi (bahu, siku, pinggul, lutut, telapak/tangan bulat) yang **semuanya melempar bayangan 3D asli (`castShadow = true`)** + *ground contact shadow* lembut di bawah kaki.
+   - **Wajah 2D Ekspresif di Ruang 3D**: mata oval putih besar, pupil terarah, alis, dan mulut dinamis (`neutral`, `curious`, `surprised`, `speaking`, `amazed`, `happy`) dirender tajam pada `CanvasTexture` di sisi depan kepala, ditambah *inverted-hull black toon outline* pada kepala, torso, tangan, dan topi/beanie/syal 3D agar terbaca seperti kartun 2D yang hidup di panggung 3D dari sudut orbit mana pun.
+6. **Grey Draft 3D Blockout (`--mode grey`)**
+   - Mode `grey` mengubah seluruh material menjadi tanah liat abu-abu netral studio (*clay matte*), langit/kabut abu-abu datar, tanpa efek partikel/glow, namun tetap mempertahankan pencahayaan + bayangan 3D + sudut kamera + caption untuk validasi *staging* sebelum render final.
 
 ---
 
-## 3. Spesifikasi Render Teknis
+## 2. Alur Produksi Voice-First (6 Tahap Wajib)
 
+Ikuti urutan ini secara disiplin agar visual, caption, dan suara 100% sinkron:
+
+### Tahap 1 — Cerita 1 Kalimat & Naskah VO (3–4 Kalimat)
+Rumuskan premis 1 kalimat (*lokasi + karakter + penemuan + interaksi + payoff*), lalu tulis **3–4 kalimat narasi Bahasa Indonesia** yang alami diucapkan (total ~15–17 detik bicara + 2 detik judul pembuka = **18–20 detik total**).
+
+### Tahap 2 — VOICE FIRST (`audio_pipeline.py`) — Kunci Timing Sebelum Render!
+**JANGAN merender video sebelum audio VO selesai dibuat dan durasinya terkunci.**
+1. Jalankan `audio_pipeline.py` menggunakan `edge-tts` suara Indonesia (`id-ID-ArdiNeural` atau `id-ID-GadisNeural`).
+2. Skrip otomatis:
+   - Mengukur durasi pasti setiap kalimat VO, menyusun jeda napas alami (`~0.45s`), dan menulis `timing.json`.
+   - Memecah tiap kalimat menjadi beat caption 1–2 baris yang **terikat langsung ke timestamp mulai & selesai VO**.
+   - Menurunkan *landmark* aksi 3D (`discovery_start`, `friend_start`, `touch_time`, `explode_time`, `levitate_time`) langsung dari timeline VO.
+   - Mensintesis **musik pad ambient lembut** (otomatis *ducking* di bawah suara VO) + **SFX aksi** (mis. ping sentuhan & ledakan kilau kristal tepat di `explode_time`), lalu mencampurnya menjadi `master_audio.wav` & `master_audio.m4a`.
+
+### Tahap 3 — Bukti Jalur Headless (`--test-frame`)
+Sebelum render panjang, wajib jalankan `--test-frame` untuk memastikan Chrome headless WebGL 2.0 + shadow map berfungsi dan mencetak info renderer + waktu per frame.
+
+### Tahap 4 — Grey Draft 3D (`--mode grey --frames-only`)
+Render frame grey draft (`renders/sz2-frame-grey.png`) dan periksa secara visual:
+1. Apakah kamera bebas dari clipping terrain?
+2. Apakah kedua stickman, objek cerita, dan bayangan 3D terbaca dalam safe zone 9:16?
+3. Apakah caption tidak menabrak karakter?
+
+### Tahap 5 — Pratinjau 3 Frame Final & Render Penuh + Mux Audio
+1. Render dulu 3 frame final (`--frames-only`: `awal`, `tengah`, `akhir`) dan inspeksi visual untuk menyempurnakan pencahayaan, ekspresi, pose, dan partikel.
+2. Jalankan render penuh `render.mjs --mode final --timing ... --audio ... --output ...`: setiap frame `1080×1920` dialirkan langsung ke `ffmpeg` (`libx264`, `yuv420p`, `30 fps`) dan dimux dengan audio `AAC` (`48 kHz`, stereo, `192 kbps`).
+
+### Tahap 6 — Verifikasi Teknis & Quality Gate
+Verifikasi MP4 keluaran menggunakan `ffprobe` (pastikan stream video **dan** stream audio ada, codec cocok, durasi video ≈ durasi audio) serta inspeksi ulang 4 frame PNG (`grey`, `awal`, `tengah`, `akhir`).
+
+---
+
+## 3. Spesifikasi Teknis Video & Audio
+
+### Video
 | Parameter | Nilai Wajib | Catatan |
 | :--- | :--- | :--- |
-| **Resolusi** | `1080 × 1920` px | Vertikal 9:16 (YouTube Shorts, Instagram Reels, TikTok) |
-| **Framerate** | `30 fps` | Smooth dan ringan dirender CPU |
-| **Durasi Video Uji** | `15 – 20 detik` | 450 – 600 frame (judul pembuka 2.0 detik di awal) |
-| **Video Codec** | `libx264` (H.264) | Kompatibel universal di semua pemutar & platform |
-| **Pixel Format** | `yuv420p` | Wajib agar dapat diputar di iOS, Android, dan web |
-| **Kualitas (`CRF`)** | `18` – `20` | Tajam untuk garis vektor & caption, ukuran file tetap ramping |
-| **Faststart** | `-movflags +faststart` | Pemutaran instan saat streaming |
-| **Safe Zone UI** | Kiri/Kanan ≥ `80 px`, Atas ≥ `160 px`, Bawah ≥ `260 px` | Menghindari tombol Like/Comment/Judul platform |
+| **Resolusi** | `1080 × 1920` px | Vertikal 9:16 (Shorts / Reels / TikTok) |
+| **Framerate** | `30 fps` | Deterministik via `window.renderAt(i / 30)` |
+| **Durasi Uji** | `18 – 20 detik` | 540 – 600 frame (judul pembuka 2.0 detik) |
+| **Video Codec** | `libx264` (`H.264`), `yuv420p` | Kompatibel universal iOS/Android/web |
+| **Kualitas** | `CRF 18`, `-movflags +faststart` | Tajam untuk garis toon 3D & caption |
+| **Renderer** | Three.js WebGL2 (`PCFSoftShadowMap`, `ACESFilmicToneMapping`) | Chrome headless `--use-gl=angle --use-angle=swiftshader` |
+
+### Audio (Wajib Ada di v2)
+| Parameter | Nilai Wajib | Catatan |
+| :--- | :--- | :--- |
+| **Codec & Format** | `AAC` (`mp4a`), `48000 Hz`, Stereo (`2 ch`), `192 kbps` | Dimux langsung ke kontainer MP4 |
+| **Voice-Over (VO)** | `edge-tts` Bahasa Indonesia (`id-ID-ArdiNeural` / `id-ID-GadisNeural`) | Dominan & jernih di tengah (center) |
+| **Musik Latar** | Pad ambient sintetis lembut (stereo, harmoni hangat) | *Auto-ducking* (~-8 dB ekstra) saat VO berbicara |
+| **Efek Suara (SFX)** | Crystalline ping + warm sub-bloom + sparkle arpeggio | Sinkron tepat pada `touch_time` & `explode_time` |
+| **Sinkronisasi** | Durasi audio & video identik (±0.05 detik), bebas clipping (peak ≤ -1 dBFS) | Diverifikasi lewat `ffprobe` |
+
+### Aturan Judul & Caption
+- **Opening Title Card (`0.0–2.0s`)**: diletakkan di zona langit atas (`y ≈ 200 px`) di atas diorama 3D yang sudah bergerak, memudar keluar mulus saat kalimat VO pertama dimulai.
+- **Caption Sinkron VO**: sans-serif tebal (`68 px`), 1–2 baris, rata tengah di safe zone bawah (`y ≈ 1520 px`), stroke hitam `14 px` + drop shadow, warna putih (`#FFFFFF`) untuk narasi dan kuning emas (`#FFD93D`) untuk penekanan/dialog/klimaks, dengan *pop-in* `0.14s` mengikuti timestamp `timing.json`.
 
 ---
 
-## 4. Aturan Caption & Judul Pembuka
+## 4. Perintah CLI Lengkap
 
-### Judul Pembuka (2.0 detik pertama)
-- Muncul di atas diorama yang **sudah bergerak** (bukan layar hitam kosong), lalu memudar keluar halus pada detik `1.7–2.0`.
-- Terdiri dari: badge label singkat (opsional), judul utama bold besar (`74–88 px`), dan subjudul 1 baris.
-
-### Caption Per Adegan
-- **Font**: Sans-serif tebal (`DejaVuSans-Bold.ttf` atau `LiberationSans-Bold.ttf`), ukuran `66–80 px`.
-- **Panjang**: 2–5 kata per beat, maksimal 2 baris, rata tengah.
-- **Warna**:
-  - **Putih bersih (`#FFFFFF`)** untuk narasi standar.
-  - **Kuning emas (`#FFD93D`)** untuk dialog langsung, kejutan, atau penekanan klimaks.
-- **Kontras Wajib**: `stroke_width = 7` berwarna hitam gelap (`#0D0F16`) + *drop shadow* offset `(0, 6)` agar 100% terbaca di atas langit terang, tanah gelap, maupun efek glow.
-- **Posisi**: Rata tengah horizontal di kisaran `y = 1480 – 1560 px` (~77%–81% tinggi frame), di atas area aman bawah UI.
-- **Animasi Masuk**: *Pop-in* singkat (`0.14 detik`) berupa pergeseran naik halus (~14 px) + fade-in agar terasa hidup namun tidak mengganggu bacaan.
-
----
-
-## 5. Cara Memakai Skrip Pendukung
-
-Engine tersedia di `.agents/skills/stickman-2d-in-3d/scripts/stickman_engine.py`.
-
-### Menjalankan Render Demo / Uji Langsung
 ```bash
-# 1. Uji cepat Grey Draft (hanya 3 frame pemeriksaan)
-python3 .agents/skills/stickman-2d-in-3d/scripts/stickman_engine.py \
-  --mode grey \
-  --frames-only \
-  --out-dir renders
+# 0. Instalasi dependensi (otomatis tersedia bila environment.json sudah dijalankan)
+pip install --quiet edge-tts imageio-ffmpeg numpy
+npm --prefix .agents/skills/stickman-2d-in-3d/scripts install --no-audit --no-fund
 
-# 2. Render video final 1080x1920 @ 30fps + 3 frame PNG (awal/tengah/akhir)
-python3 .agents/skills/stickman-2d-in-3d/scripts/stickman_engine.py \
+# 1. Tahap VOICE FIRST — hasilkan VO Indonesia + ambient pad + SFX + timing.json
+python3 .agents/skills/stickman-2d-in-3d/scripts/audio_pipeline.py \
+  --out-dir renders/.tmp/audio \
+  --voice id-ID-ArdiNeural \
+  --rate "+6%"
+
+# 2. Bukti jalur headless WebGL (1 frame uji)
+node .agents/skills/stickman-2d-in-3d/scripts/render.mjs \
   --mode final \
-  --output renders/segment-zero-uji.mp4 \
-  --frame-awal renders/sz-frame-awal.png \
-  --frame-tengah renders/sz-frame-tengah.png \
-  --frame-akhir renders/sz-frame-akhir.png
+  --timing renders/.tmp/audio/timing.json \
+  --test-frame renders/.tmp/test-proof.png
+
+# 3. Tahap GREY DRAFT 3D Blockout
+node .agents/skills/stickman-2d-in-3d/scripts/render.mjs \
+  --mode grey \
+  --timing renders/.tmp/audio/timing.json \
+  --frames-only \
+  --frame-grey renders/sz2-frame-grey.png
+
+# 4. Render penuh 1080x1920 @ 30fps + Mux Audio AAC + 3 Frame PNG pemeriksaan
+node .agents/skills/stickman-2d-in-3d/scripts/render.mjs \
+  --mode final \
+  --timing renders/.tmp/audio/timing.json \
+  --audio renders/.tmp/audio/master_audio.wav \
+  --output renders/segment-zero-uji-v2.mp4 \
+  --frame-awal renders/sz2-frame-awal.png \
+  --frame-tengah renders/sz2-frame-tengah.png \
+  --frame-akhir renders/sz2-frame-akhir.png
+
+# 5. Verifikasi stream video + audio dengan ffprobe
+ffprobe -v error -show_entries format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate,pix_fmt,sample_rate,channels,duration -of default=noprint_wrappers=1 renders/segment-zero-uji-v2.mp4
 ```
 
-### Mengimpor Engine untuk Cerita Baru
-Impor `Camera3D`, `DioramaRenderer`, `MOODS`, `StickmanSpec`, `CaptionBeat`, dan `render_video` dari `scripts/stickman_engine.py`, lalu definisikan fungsi `scene_builder(t, duration)` yang mengembalikan state kamera, daftar properti, karakter, efek, judul, dan caption untuk waktu `t` (detik).
-
 ---
 
-## 6. Checklist Kualitas (Quality Gate)
+## 5. Checklist Kualitas v2 (Quality Gate)
 
-Centang seluruh poin sebelum menyatakan video selesai:
-
-- [ ] **Resolusi & Codec**: Terverifikasi `1080x1920`, `30 fps`, `H.264` (`yuv420p`), durasi sesuai target.
-- [ ] **Judul Pembuka 2 Detik**: Terbaca jelas di atas diorama bergerak, lalu transisi keluar mulus.
-- [ ] **Parallax & Gerak Kamera**: Bukit belakang, jalur tanah, dan properti bergeser dengan kecepatan berbeda saat kamera *dolly/pan/orbit*.
-- [ ] **Kedalaman & Skala**: Karakter yang bergerak maju/mundur pada sumbu `Z` membesar/mengecil secara perspektif alami.
-- [ ] **Bayangan Tanah**: Setiap stickman dan properti menapak tanah dengan *ground contact shadow* (tidak melayang).
-- [ ] **Ekspresi & Diferensiasi**: Kedua stickman mudah dibedakan (warna/aksesoris) dan ekspresi wajahnya sesuai emosi adegan.
-- [ ] **Caption Aman & Kontras**: Tidak terpotong margin kiri/kanan, tidak menutupi wajah karakter, kontras tinggi (stroke hitam + shadow), dan sinkron per adegan.
-- [ ] **Inspeksi Visual 3 Frame**: Frame `awal`, `tengah`, dan `akhir` telah dibuka dan diperiksa secara langsung.
+- [ ] **Bukti Headless WebGL**: Frame uji `--test-frame` berhasil dengan WebGL 2.0 + `Shadows: true` tanpa error konsol.
+- [ ] **Scene 3D Sungguhan**: Terrain heightmap 3D, pohon/batu/rambu 3D, kabut `FogExp2`, dan bayangan asli `PCFSoftShadowMap` terlihat jelas di permukaan tanah.
+- [ ] **Kamera Orbit/Dolly 3D**: Kamera benar-benar mengorbit & mendolly mengelilingi scene tanpa pernah menembus terrain.
+- [ ] **Karakter 2D-in-3D Bersendi**: Kepala bulat besar + mata oval ekspresif + outline hitam tegas + kostum 3D + sendi bergerak alami + bayangan tanah asli.
+- [ ] **Alur Grey Draft → Final**: Frame `sz2-frame-grey.png` telah dirender dan dibandingkan langsung dengan frame final (`awal`, `tengah`, `akhir`).
+- [ ] **Voice-First & Audio Lengkap**: VO Bahasa Indonesia (`edge-tts`) jernih, musik pad ambient lembut di bawah VO, SFX kristal sinkron momen menyala, dan caption mengikuti timing VO (`timing.json`).
+- [ ] **Verifikasi `ffprobe`**: Video `h264` `yuv420p` `1080×1920` `30 fps` **dan** Audio `aac` `48000 Hz` stereo terdeteksi dengan durasi cocok (`18–20 detik`).

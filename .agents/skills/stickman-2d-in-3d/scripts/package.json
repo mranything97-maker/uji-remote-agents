@@ -1,0 +1,11 @@
+{
+  "name": "stickman-2d-in-3d-engine",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "True 3D Three.js headless renderer + voice/audio pipeline for 2D-in-3D stickman vertical Shorts (SEGMENT ZERO style)",
+  "dependencies": {
+    "puppeteer-core": "^24.0.0",
+    "three": "^0.174.0"
+  }
+}

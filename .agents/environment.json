@@ -1,1 +1,1 @@
-{"install": "mkdir -p ~/repo-marker && echo REPO-SETUP-RAN > ~/repo-marker/ran.txt && pip install --quiet cowsay && date -u +%s > ~/repo-marker/epoch.txt"}
+{"install": "mkdir -p ~/repo-marker && echo REPO-SETUP-RAN > ~/repo-marker/ran.txt && pip install --quiet cowsay edge-tts imageio-ffmpeg numpy && (command -v ffmpeg >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)) && npm --prefix .agents/skills/stickman-2d-in-3d/scripts install --no-audit --no-fund && date -u +%s > ~/repo-marker/epoch.txt"}

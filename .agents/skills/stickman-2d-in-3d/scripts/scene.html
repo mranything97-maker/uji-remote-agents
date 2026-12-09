@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <title>Stickman 2D-in-3D v2 (Three.js)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 1080px;
+      height: 1920px;
+      overflow: hidden;
+      background: #0d1020;
+    }
+    #stage {
+      position: relative;
+      width: 1080px;
+      height: 1920px;
+    }
+    canvas {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 1080px;
+      height: 1920px;
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="gl" width="1080" height="1920"></canvas>
+    <canvas id="hud" width="1080" height="1920"></canvas>
+  </div>
+
+  <script type="module">
+    import * as THREE from '/node_modules/three/build/three.module.js';
+    import {
+      Stickman3D,
+      buildValleyEnvironment,
+      buildCrystalSystem,
+      evaluateStoryAt,
+      clamp,
+      smoothstep,
+    } from '/stickman3d.js';
+
+    const W = 1080;
+    const H = 1920;
+
+    let renderer, scene, camera, envSys, crystalSys, stickmanA, stickmanB;
+    let hudCanvas, hudCtx;
+    let currentConfig = null;
+
+    function roundRect(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + w - r, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+      ctx.lineTo(x + w, y + h - r);
+      ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      ctx.lineTo(x + r, y + h);
+      ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+      ctx.lineTo(x, y + r);
+      ctx.quadraticCurveTo(x, y, x + r, y);
+      ctx.closePath();
+    }
+
+    function drawHud(t) {
+      const ctx = hudCtx;
+      ctx.clearRect(0, 0, W, H);
+      const cfg = currentConfig;
+      const isGrey = cfg.mode === 'grey';
+
+      // Subtle cinematic vignette in final mode
+      if (!isGrey) {
+        const vig = ctx.createRadialGradient(W * 0.5, H * 0.48, W * 0.32, W * 0.5, H * 0.5, H * 0.65);
+        vig.addColorStop(0, 'rgba(0,0,0,0)');
+        vig.addColorStop(1, 'rgba(6, 8, 18, 0.42)');
+        ctx.fillStyle = vig;
+        ctx.fillRect(0, 0, W, H);
+      } else {
+        // Subtle grey-draft technical overlay badge (top safe zone)
+        ctx.save();
+        roundRect(ctx, 76, 86, 560, 62, 16);
+        ctx.fillStyle = 'rgba(30, 35, 46, 0.78)';
+        ctx.fill();
+        ctx.font = '700 28px "Liberation Sans", "DejaVu Sans", sans-serif';
+        ctx.fillStyle = '#e8edf5';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`GREY DRAFT · 3D BLOCKOUT · ${t.toFixed(1)}s`, 102, 118);
+        ctx.restore();
+      }
+
+      // Opening Title Card (0.0s - intro_end) placed cleanly in upper sky zone
+      const introEnd = cfg.timeline.intro_end ?? 2.0;
+      if (t < introEnd + 0.15) {
+        const fadeIn = smoothstep(0.0, 0.35, t);
+        const fadeOut = 1.0 - smoothstep(introEnd - 0.35, introEnd + 0.05, t);
+        const alpha = clamp(fadeIn * fadeOut, 0, 1);
+        if (alpha > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          const cardX = 76;
+          const cardY = 200;
+          const cardW = W - 152;
+          const cardH = 368;
+
+          // Frosted dark glass card
+          roundRect(ctx, cardX, cardY, cardW, cardH, 34);
+          ctx.fillStyle = isGrey ? 'rgba(42, 47, 58, 0.72)' : 'rgba(14, 17, 36, 0.68)';
+          ctx.fill();
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = isGrey ? 'rgba(220, 226, 236, 0.55)' : 'rgba(116, 218, 255, 0.55)';
+          ctx.stroke();
+
+          // Pill badge
+          const badgeText = cfg.timeline.badge || 'SEGMENT ZERO · 2D-IN-3D v2';
+          const pillW = 600;
+          const pillH = 58;
+          roundRect(ctx, (W - pillW) / 2, cardY + 42, pillW, pillH, 29);
+          ctx.fillStyle = isGrey ? '#8a93a3' : '#35b4d6';
+          ctx.fill();
+          ctx.font = '900 30px "Liberation Sans", "DejaVu Sans", sans-serif';
+          ctx.fillStyle = '#0d1220';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(badgeText, W / 2, cardY + 72);
+
+          // Main Title
+          const title = cfg.timeline.title || 'CAHAYA DI LEMBAH';
+          ctx.font = '900 78px "Liberation Sans", "DejaVu Sans", sans-serif';
+          ctx.lineJoin = 'round';
+          ctx.lineWidth = 14;
+          ctx.strokeStyle = '#0c0f1a';
+          ctx.strokeText(title, W / 2, cardY + 188);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(title, W / 2, cardY + 188);
+
+          // Gold divider bar
+          roundRect(ctx, W / 2 - 175, cardY + 246, 350, 10, 5);
+          ctx.fillStyle = isGrey ? '#d0d6e0' : '#FFD93D';
+          ctx.fill();
+
+          // Subtitle
+          const subtitle = isGrey
+            ? 'Grey Draft 3D Blockout · 1080×1920'
+            : (cfg.timeline.subtitle || 'Three.js 3D · 1080×1920');
+          ctx.font = '700 36px "Liberation Sans", "DejaVu Sans", sans-serif';
+          ctx.lineWidth = 8;
+          ctx.strokeStyle = '#0c0f1a';
+          ctx.strokeText(subtitle, W / 2, cardY + 314);
+          ctx.fillStyle = '#e7eefc';
+          ctx.fillText(subtitle, W / 2, cardY + 314);
+
+          ctx.restore();
+        }
+      }
+
+      // VO-Synced Captions (Safe zone: y ~ 1510px)
+      const caps = cfg.timeline.captions || [];
+      let activeCap = null;
+      for (const cap of caps) {
+        if (t >= cap.start && t <= cap.end) {
+          activeCap = cap;
+          break;
+        }
+      }
+      if (activeCap) {
+        const elapsed = t - activeCap.start;
+        const pop = smoothstep(0.0, 0.14, elapsed);
+        const fadeOut = 1.0 - smoothstep(activeCap.end - 0.12, activeCap.end, t);
+        const alpha = clamp(pop * fadeOut, 0, 1);
+        const yOffset = (1.0 - pop) * 16;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.font = '900 68px "Liberation Sans", "DejaVu Sans", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+
+        const lines = activeCap.lines || [];
+        const lineHeight = 84;
+        const baseY = 1520 - ((lines.length - 1) * lineHeight) / 2 + yOffset;
+        const fillCol = isGrey ? '#f0f3f8' : (activeCap.color || '#FFFFFF');
+
+        for (let i = 0; i < lines.length; i++) {
+          const ly = baseY + i * lineHeight;
+          const text = lines[i];
+
+          // Soft drop shadow
+          ctx.save();
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
+          ctx.shadowBlur = 16;
+          ctx.shadowOffsetX = 0;
+          ctx.shadowOffsetY = 8;
+          ctx.lineWidth = 15;
+          ctx.strokeStyle = '#0c0f18';
+          ctx.strokeText(text, W / 2, ly);
+          ctx.restore();
+
+          // Crisp foreground fill
+          ctx.lineWidth = 14;
+          ctx.strokeStyle = '#0c0f18';
+          ctx.strokeText(text, W / 2, ly);
+          ctx.fillStyle = fillCol;
+          ctx.fillText(text, W / 2, ly);
+        }
+        ctx.restore();
+      }
+    }
+
+    window.initScene = function initScene(config) {
+      currentConfig = config;
+      const glCanvas = document.getElementById('gl');
+      hudCanvas = document.getElementById('hud');
+      hudCtx = hudCanvas.getContext('2d');
+
+      const glScale = config.glScale ?? 0.75;
+      const glW = Math.round(W * glScale);
+      const glH = Math.round(H * glScale);
+      glCanvas.width = glW;
+      glCanvas.height = glH;
+
+      renderer = new THREE.WebGLRenderer({
+        canvas: glCanvas,
+        antialias: true,
+        alpha: false,
+        preserveDrawingBuffer: true,
+        powerPreference: 'high-performance',
+      });
+      renderer.setPixelRatio(1);
+      renderer.setSize(glW, glH, false);
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFShadowMap;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = config.mode === 'grey' ? 1.05 : 1.12;
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+      const gl = renderer.getContext();
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      const webglInfo = {
+        version: gl.getParameter(gl.VERSION),
+        renderer: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+        shadowMap: renderer.shadowMap.enabled,
+      };
+
+      scene = new THREE.Scene();
+      camera = new THREE.PerspectiveCamera(45, W / H, 0.1, 220);
+
+      envSys = buildValleyEnvironment(scene, config.mode);
+      crystalSys = buildCrystalSystem(scene, config.mode);
+
+      stickmanA = new Stickman3D({
+        name: 'A',
+        mode: config.mode,
+        tunicColor: 0xd85742,
+        hatType: 'beanie',
+        hatColor: 0xb73d31,
+        accentColor: 0xf6c945,
+      });
+      scene.add(stickmanA.root);
+
+      stickmanB = new Stickman3D({
+        name: 'B',
+        mode: config.mode,
+        tunicColor: 0x2d8fe8,
+        hatType: 'cap',
+        hatColor: 0x1e66b8,
+        accentColor: 0x8fd2ff,
+      });
+      scene.add(stickmanB.root);
+
+      return webglInfo;
+    };
+
+    let outCanvas, outCtx;
+
+    window.renderAt = function renderAt(t) {
+      evaluateStoryAt(t, currentConfig.timeline, stickmanA, stickmanB, crystalSys, envSys, camera);
+      renderer.render(scene, camera);
+      drawHud(t);
+      return true;
+    };
+
+    window.captureDataUrl = function captureDataUrl(t, mime = 'image/jpeg', quality = 0.95) {
+      if (!outCanvas) {
+        outCanvas = document.createElement('canvas');
+        outCanvas.width = W;
+        outCanvas.height = H;
+        outCtx = outCanvas.getContext('2d');
+      }
+      window.renderAt(t);
+      outCtx.drawImage(renderer.domElement, 0, 0, W, H);
+      outCtx.drawImage(hudCanvas, 0, 0, W, H);
+      return outCanvas.toDataURL(mime, quality);
+    };
+
+    window.__SCENE_READY__ = true;
+  </script>
+</body>
+</html>
