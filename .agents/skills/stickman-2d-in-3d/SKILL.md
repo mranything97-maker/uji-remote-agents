@@ -49,115 +49,146 @@ Setiap adegan v2 wajib menggunakan ruang 3D sejati dengan enam pilar berikut:
 
 ---
 
-## 2. Alur Produksi Voice-First (6 Tahap Wajib)
+## 2. Prinsip Kehalusan Gerak
+
+Pelajaran utama dari transisi prototipe v2 ke produksi cerita penuh (`45–60 detik`) adalah bahwa **3D sungguhan saja tidak cukup jika gerak masih kaku atau framing terlalu jauh/gelap**. Setiap adegan wajib menerapkan enam prinsip kehalusan gerak berikut:
+
+1. **Siklus Jalan & Lari Biomekanis (Anti-Kaku & Anti-Foot-Sliding)**
+   - **Fase langkah terikat jarak tempuh**: hitung `walkPhase` dari jarak perpindahan aktual (bukan sekadar `t * const`) dan blend `intensity` ke `0` saat karakter berhenti agar kaki tidak pernah meluncur (*foot-sliding*).
+   - **Koordinasi seluruh tubuh**: kaki melangkah bergantian, lengan berayun **berlawanan arah** dengan tekukan siku alami, lutut menekuk saat fase ayun (*swing recovery*) & mendarat, pergelangan kaki (*ankle pitch*) miring alami saat *heel-strike/toe-off*.
+   - **Bobbing & Counter-Twist**: pinggul naik-turun pada frekuensi ganda (`-cos(2 * phase)`) mengikuti puncak *mid-stance*, disertai goyangan pinggul lateral halus, *counter-twist* bahu berlawanan dengan pinggul (`torsoYaw`), serta kepala yang sedikit miring dan mengangguk mengikuti irama langkah (`headRoll`, `headPitch`).
+2. **Transisi Pose Selalu Di-Ease + Antisipasi Sebelum Aksi Besar**
+   - **Zero Pose Snapping**: jangan pernah mengganti pose dengan `if/else` diskret. Representasikan setiap pose sebagai kamus sudut sendi lengkap (`hipY`, `torsoPitch/Yaw/Roll`, `head`, `leg/knee/ankle`, `arm/elbow`) lalu interpolasikan mulus dengan `smootherstep` / `easeInOutCubic` via `blendPose(poseA, poseB, alpha)` selama `0.30–0.65 detik`.
+   - **Prinsip Antisipasi**: sisipkan pose *crouch/coil* singkat (`0.22–0.35 detik`, pinggul sedikit turun, lutut menekuk, lengan tertarik) sebelum aksi besar (memanggil/melambai, mulai berlari, menerjang melindungi kristal, atau melompat senang) agar gerak terasa berbobot dan ekspresif.
+3. **Gerak Idle Hidup (Tidak Pernah Membeku)**
+   - Saat karakter diam, aktifkan napas halus (`hipY` & skala dada `breathScale` sinusoidal pelan ~`2.3 rad/s`), ayunan rileks lengan, kedipan mata periodik alami (~setiap `3.5 detik`, kecuali saat mata melebar kaget/takjub), serta sesekali menoleh pelan melihat sekitar.
+4. **Ekspresi Dinamis, Pelacakan Pupil 3D & Lip-Sync Dialog**
+   - Ekspresi wajah berubah halus mengikuti beat cerita (`neutral` → `curious` → `surprised` → `worried` → `determined` → `amazed` → `happy` / `relieved`), lengkap dengan rona pipi hangat saat lega/senang.
+   - **Pupil mengikuti objek 3D**: hitung vektor 3D lokal dari kepala karakter ke posisi target (`crystalPos`, teman, atau titik jejak cahaya) sehingga rotasi kepala dan pergeseran pupil benar-benar tertuju pada objek yang dilihat.
+   - **Animasi mulut berbicara (*lip-sync*)**: saat karakter berdialog di `timing.json` (`speaking_windows`), gerakkan bukaan mulut dengan ritme suku kata multi-frekuensi sambil tetap mempertahankan ekspresi mata & alis.
+5. **Kamera Spline Kontinyu, Framing Lebih Dekat & Properti Foreground**
+   - **Kamera C1-Kontinyu**: gunakan interpolasi *cubic Hermite / Catmull-Rom spline* (`sampleSplineKeys`) melintasi keyframe kamera sehingga dolly, orbit, dan crane mengalir halus tanpa jeda/hentakan kecepatan antar segmen.
+   - **Framing Potret 9:16 Lebih Dekat & Penuh**: gunakan `radius ≈ 6.2–8.2` dan `FOV 44°–48°` dengan target dan ketinggian kamera selalu **relatif terhadap elevasi tanah lokal `getTerrainHeight(tx, tz)`** (pastikan `smoothstep` pada heightmap memakai arah naik `edge0 < edge1` agar lembah tidak terangkat). Isi area foreground bawah dengan rumput 3D bergoyang, batu kecil, semak, dan bunga liar agar karakter tampak besar dan separuh bawah frame tidak pernah kosong.
+   - **Pencahayaan Senja Lebih Cerah & Bebas Shadow Acne**: padukan langit gradien senja aprikot-ungu-indigo dengan `HemisphereLight` lavender-biru (`~1.3`), `DirectionalLight` hangat (`~1.8`), fill depan lembut, serta `shadow.normalBias ≈ 0.14` agar lereng lembah bersih dari artefak garis bayangan.
+6. **Efek Partikel & Lingkungan Reaktif**
+   - Kristal memancarkan denyut ritmis, gelombang cahaya (*shockwave ring*) yang menyebar dengan `easeOutCubic`, partikel melayang naik yang ikut tertiup miring saat badai angin, serta rangkaian *Jejak Cahaya* yang menyala beruntun dengan easing. Properti alam (pohon, rumput, bunga, syal) ikut bergoyang sinkron dengan `windStrength`.
+
+---
+
+## 3. Alur Produksi Voice-First (6 Tahap Wajib)
 
 Ikuti urutan ini secara disiplin agar visual, caption, dan suara 100% sinkron:
 
-### Tahap 1 — Cerita 1 Kalimat & Naskah VO (3–4 Kalimat)
-Rumuskan premis 1 kalimat (*lokasi + karakter + penemuan + interaksi + payoff*), lalu tulis **3–4 kalimat narasi Bahasa Indonesia** yang alami diucapkan (total ~15–17 detik bicara + 2 detik judul pembuka = **18–20 detik total**).
+### Tahap 1 — Cerita & Naskah VO
+- Untuk **video uji singkat (`18–20 detik`)**: premis 1 kalimat + 3–4 kalimat narasi.
+- Untuk **video cerita penuh (`45–60 detik`)**: struktur 6 beat (*Hook 3 detik kuat* → *mendekat hati-hati* → *memanggil teman + dialog pendek* → *eskalasi konflik* → *payoff emosional* → *penutup + CTA pertanyaan komentar*) dengan naskah **±130–150 kata** Bahasa Indonesia (narasi + 1–2 dialog karakter pendek).
 
 ### Tahap 2 — VOICE FIRST (`audio_pipeline.py`) — Kunci Timing Sebelum Render!
 **JANGAN merender video sebelum audio VO selesai dibuat dan durasinya terkunci.**
-1. Jalankan `audio_pipeline.py` menggunakan `edge-tts` suara Indonesia (`id-ID-ArdiNeural` atau `id-ID-GadisNeural`).
+1. Jalankan `audio_pipeline.py` (`--story full` atau `--story short`) menggunakan `edge-tts` suara Indonesia (`id-ID-ArdiNeural` atau `id-ID-GadisNeural`).
 2. Skrip otomatis:
-   - Mengukur durasi pasti setiap kalimat VO, menyusun jeda napas alami (`~0.45s`), dan menulis `timing.json`.
+   - Mengukur durasi pasti setiap kalimat VO & dialog karakter, menyusun jeda napas alami, dan menulis `timing.json` lengkap dengan `speaking_windows` (untuk animasi mulut) dan `landmarks` cerita.
    - Memecah tiap kalimat menjadi beat caption 1–2 baris yang **terikat langsung ke timestamp mulai & selesai VO**.
-   - Menurunkan *landmark* aksi 3D (`discovery_start`, `friend_start`, `touch_time`, `explode_time`, `levitate_time`) langsung dari timeline VO.
-   - Mensintesis **musik pad ambient lembut** (otomatis *ducking* di bawah suara VO) + **SFX aksi** (mis. ping sentuhan & ledakan kilau kristal tepat di `explode_time`), lalu mencampurnya menjadi `master_audio.wav` & `master_audio.m4a`.
+   - Mensintesis **musik pad ambient multi-babak** (otomatis *ducking* di bawah suara VO) + **SFX momen kunci** (nyala kristal hook, denyut langkah, deru angin badai, ledakan cahaya payoff, denting jejak cahaya), lalu mencampurnya menjadi `master_audio.wav` & `master_audio.m4a`.
 
 ### Tahap 3 — Bukti Jalur Headless (`--test-frame`)
 Sebelum render panjang, wajib jalankan `--test-frame` untuk memastikan Chrome headless WebGL 2.0 + shadow map berfungsi dan mencetak info renderer + waktu per frame.
 
 ### Tahap 4 — Grey Draft 3D (`--mode grey --frames-only`)
-Render frame grey draft (`renders/sz2-frame-grey.png`) dan periksa secara visual:
-1. Apakah kamera bebas dari clipping terrain?
-2. Apakah kedua stickman, objek cerita, dan bayangan 3D terbaca dalam safe zone 9:16?
-3. Apakah caption tidak menabrak karakter?
+Render frame grey draft dan periksa secara visual:
+1. Apakah kamera bebas dari clipping terrain dan karakter berada pada proporsi besar & seimbang?
+2. Apakah tidak ada tumpang-tindih kepala/topi karakter saat interaksi dekat?
+3. Apakah foreground bawah terisi properti dan caption tidak menabrak karakter?
 
-### Tahap 5 — Pratinjau 3 Frame Final & Render Penuh + Mux Audio
-1. Render dulu 3 frame final (`--frames-only`: `awal`, `tengah`, `akhir`) dan inspeksi visual untuk menyempurnakan pencahayaan, ekspresi, pose, dan partikel.
-2. Jalankan render penuh `render.mjs --mode final --timing ... --audio ... --output ...`: setiap frame `1080×1920` dialirkan langsung ke `ffmpeg` (`libx264`, `yuv420p`, `30 fps`) dan dimux dengan audio `AAC` (`48 kHz`, stereo, `192 kbps`).
+### Tahap 5 — Pratinjau Frame Final & Render Penuh + Mux Audio
+1. Render dulu frame pratinjau final (`--frames-only`: `hook`, `tengah`, `eskalasi`, `akhir`) dan inspeksi visual untuk menyempurnakan pencahayaan, ekspresi, lip-sync, pose, dan efek.
+2. Jalankan render penuh `render.mjs --mode final --timing ... --audio ... --output ... --workers 2`: setiap frame `1080×1920` dialirkan langsung ke `ffmpeg` (`libx264`, `yuv420p`, `30 fps`) dan dimux dengan audio `AAC` (`48 kHz`, stereo, `192 kbps`).
 
 ### Tahap 6 — Verifikasi Teknis & Quality Gate
-Verifikasi MP4 keluaran menggunakan `ffprobe` (pastikan stream video **dan** stream audio ada, codec cocok, durasi video ≈ durasi audio) serta inspeksi ulang 4 frame PNG (`grey`, `awal`, `tengah`, `akhir`).
+Verifikasi MP4 keluaran menggunakan `ffprobe` (pastikan stream video **dan** stream audio ada, codec cocok, durasi video ≈ durasi audio) serta inspeksi ulang 4 frame PNG final (`hook`, `tengah`, `eskalasi`, `akhir`).
 
 ---
 
-## 3. Spesifikasi Teknis Video & Audio
+## 4. Spesifikasi Teknis Video & Audio
 
 ### Video
 | Parameter | Nilai Wajib | Catatan |
 | :--- | :--- | :--- |
 | **Resolusi** | `1080 × 1920` px | Vertikal 9:16 (Shorts / Reels / TikTok) |
 | **Framerate** | `30 fps` | Deterministik via `window.renderAt(i / 30)` |
-| **Durasi Uji** | `18 – 20 detik` | 540 – 600 frame (judul pembuka 2.0 detik) |
+| **Durasi** | `18–20 dtk` (uji) / `45–60 dtk` (cerita penuh) | 540–1800 frame |
 | **Video Codec** | `libx264` (`H.264`), `yuv420p` | Kompatibel universal iOS/Android/web |
 | **Kualitas** | `CRF 18`, `-movflags +faststart` | Tajam untuk garis toon 3D & caption |
 | **Renderer** | Three.js WebGL2 (`PCFSoftShadowMap`, `ACESFilmicToneMapping`) | Chrome headless `--use-gl=angle --use-angle=swiftshader` |
 
-### Audio (Wajib Ada di v2)
+### Audio (Wajib Ada di v2+)
 | Parameter | Nilai Wajib | Catatan |
 | :--- | :--- | :--- |
 | **Codec & Format** | `AAC` (`mp4a`), `48000 Hz`, Stereo (`2 ch`), `192 kbps` | Dimux langsung ke kontainer MP4 |
 | **Voice-Over (VO)** | `edge-tts` Bahasa Indonesia (`id-ID-ArdiNeural` / `id-ID-GadisNeural`) | Dominan & jernih di tengah (center) |
-| **Musik Latar** | Pad ambient sintetis lembut (stereo, harmoni hangat) | *Auto-ducking* (~-8 dB ekstra) saat VO berbicara |
-| **Efek Suara (SFX)** | Crystalline ping + warm sub-bloom + sparkle arpeggio | Sinkron tepat pada `touch_time` & `explode_time` |
+| **Musik Latar** | Pad ambient sintetis multi-babak (stereo, harmoni berkembang) | *Auto-ducking* (~-8 dB ekstra) saat VO berbicara |
+| **Efek Suara (SFX)** | Denyut kristal + deru angin badai + ledakan kilau + jejak cahaya | Sinkron tepat pada landmark `timing.json` |
 | **Sinkronisasi** | Durasi audio & video identik (±0.05 detik), bebas clipping (peak ≤ -1 dBFS) | Diverifikasi lewat `ffprobe` |
 
 ### Aturan Judul & Caption
-- **Opening Title Card (`0.0–2.0s`)**: diletakkan di zona langit atas (`y ≈ 200 px`) di atas diorama 3D yang sudah bergerak, memudar keluar mulus saat kalimat VO pertama dimulai.
-- **Caption Sinkron VO**: sans-serif tebal (`68 px`), 1–2 baris, rata tengah di safe zone bawah (`y ≈ 1520 px`), stroke hitam `14 px` + drop shadow, warna putih (`#FFFFFF`) untuk narasi dan kuning emas (`#FFD93D`) untuk penekanan/dialog/klimaks, dengan *pop-in* `0.14s` mengikuti timestamp `timing.json`.
+- **Opening Title Banner (`0.0–1.9s`)**: banner ringkas di zona langit atas (`y ≈ 126 px`) agar aksi hook 3 detik pertama tetap 100% terlihat jelas, memudar mulus sebelum puncak flash hook.
+- **Caption Sinkron VO**: sans-serif tebal (auto-fit hingga `64 px`, aman dalam lebar `930 px`), 1–2 baris, rata tengah di safe zone bawah (`y ≈ 1545 px`), stroke hitam + drop shadow, warna putih (`#FFFFFF`) untuk narasi, kuning emas (`#FFD93D`) untuk dialog/klimaks/CTA (lengkap dengan pill nama pembicara pada dialog), serta cyan/koral untuk penekanan efek cerita.
 
 ---
 
-## 4. Perintah CLI Lengkap
+## 5. Perintah CLI Lengkap (Cerita Penuh 45–60 Detik)
 
 ```bash
-# 0. Instalasi dependensi (otomatis tersedia bila environment.json sudah dijalankan)
+# 0. Instalasi dependensi
 pip install --quiet edge-tts imageio-ffmpeg numpy
 npm --prefix .agents/skills/stickman-2d-in-3d/scripts install --no-audit --no-fund
 
-# 1. Tahap VOICE FIRST — hasilkan VO Indonesia + ambient pad + SFX + timing.json
+# 1. Tahap VOICE FIRST — hasilkan VO Indonesia (~130-150 kata) + ambient pad + SFX + timing.json
 python3 .agents/skills/stickman-2d-in-3d/scripts/audio_pipeline.py \
-  --out-dir renders/.tmp/audio \
+  --story full \
+  --out-dir renders/.tmp/audio_full \
   --voice id-ID-ArdiNeural \
-  --rate "+6%"
+  --rate "+11%" \
+  --intro-hold 0.35
 
 # 2. Bukti jalur headless WebGL (1 frame uji)
 node .agents/skills/stickman-2d-in-3d/scripts/render.mjs \
   --mode final \
-  --timing renders/.tmp/audio/timing.json \
+  --timing renders/.tmp/audio_full/timing.json \
   --test-frame renders/.tmp/test-proof.png
 
 # 3. Tahap GREY DRAFT 3D Blockout
 node .agents/skills/stickman-2d-in-3d/scripts/render.mjs \
   --mode grey \
-  --timing renders/.tmp/audio/timing.json \
+  --timing renders/.tmp/audio_full/timing.json \
   --frames-only \
-  --frame-grey renders/sz2-frame-grey.png
+  --frame-grey renders/.tmp/full-frame-grey.png
 
-# 4. Render penuh 1080x1920 @ 30fps + Mux Audio AAC + 3 Frame PNG pemeriksaan
+# 4. Render penuh 1080x1920 @ 30fps + Mux Audio AAC + 4 Frame PNG pemeriksaan
 node .agents/skills/stickman-2d-in-3d/scripts/render.mjs \
   --mode final \
-  --timing renders/.tmp/audio/timing.json \
-  --audio renders/.tmp/audio/master_audio.wav \
-  --output renders/segment-zero-uji-v2.mp4 \
-  --frame-awal renders/sz2-frame-awal.png \
-  --frame-tengah renders/sz2-frame-tengah.png \
-  --frame-akhir renders/sz2-frame-akhir.png
+  --timing renders/.tmp/audio_full/timing.json \
+  --audio renders/.tmp/audio_full/master_audio.wav \
+  --output renders/cahaya-di-lembah-penuh.mp4 \
+  --frame-hook renders/full-frame-hook.png \
+  --frame-tengah renders/full-frame-tengah.png \
+  --frame-eskalasi renders/full-frame-eskalasi.png \
+  --frame-akhir renders/full-frame-akhir.png \
+  --workers 2
 
 # 5. Verifikasi stream video + audio dengan ffprobe
-ffprobe -v error -show_entries format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate,pix_fmt,sample_rate,channels,duration -of default=noprint_wrappers=1 renders/segment-zero-uji-v2.mp4
+ffprobe -v error -show_entries format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate,pix_fmt,sample_rate,channels,duration -of default=noprint_wrappers=1 renders/cahaya-di-lembah-penuh.mp4
 ```
 
 ---
 
-## 5. Checklist Kualitas v2 (Quality Gate)
+## 6. Checklist Kualitas v2+ (Quality Gate)
 
 - [ ] **Bukti Headless WebGL**: Frame uji `--test-frame` berhasil dengan WebGL 2.0 + `Shadows: true` tanpa error konsol.
-- [ ] **Scene 3D Sungguhan**: Terrain heightmap 3D, pohon/batu/rambu 3D, kabut `FogExp2`, dan bayangan asli `PCFSoftShadowMap` terlihat jelas di permukaan tanah.
-- [ ] **Kamera Orbit/Dolly 3D**: Kamera benar-benar mengorbit & mendolly mengelilingi scene tanpa pernah menembus terrain.
-- [ ] **Karakter 2D-in-3D Bersendi**: Kepala bulat besar + mata oval ekspresif + outline hitam tegas + kostum 3D + sendi bergerak alami + bayangan tanah asli.
-- [ ] **Alur Grey Draft → Final**: Frame `sz2-frame-grey.png` telah dirender dan dibandingkan langsung dengan frame final (`awal`, `tengah`, `akhir`).
-- [ ] **Voice-First & Audio Lengkap**: VO Bahasa Indonesia (`edge-tts`) jernih, musik pad ambient lembut di bawah VO, SFX kristal sinkron momen menyala, dan caption mengikuti timing VO (`timing.json`).
-- [ ] **Verifikasi `ffprobe`**: Video `h264` `yuv420p` `1080×1920` `30 fps` **dan** Audio `aac` `48000 Hz` stereo terdeteksi dengan durasi cocok (`18–20 detik`).
+- [ ] **Kehalusan Gerak**: Siklus jalan/lari biomekanis (anti foot-sliding), transisi pose selalu ber-easing + antisipasi, gerak idle bernapas/berkedip/menoleh, pelacakan pupil 3D, dan lip-sync dialog berfungsi alami.
+- [ ] **Framing & Pencahayaan**: Kamera spline C1 kontinyu, karakter besar dalam frame 9:16 tanpa terpotong, pencahayaan senja terang & kaya warna bebas *shadow acne*, dan foreground bawah terisi rumput/batu/bunga.
+- [ ] **Scene 3D & Efek Dinamis**: Terrain heightmap 3D, pohon/batu/rambu 3D, kabut `FogExp2`, bayangan asli `PCFSoftShadowMap`, efek angin/daun, denyut & shockwave kristal ber-easing, serta jejak cahaya menyala beruntun.
+- [ ] **Alur Grey Draft → Final**: Frame grey draft telah dirender dan diperiksa sebelum render penuh serta dibandingkan dengan 4 frame final (`hook`, `tengah`, `eskalasi`, `akhir`).
+- [ ] **Voice-First & Audio Lengkap**: VO Bahasa Indonesia (`edge-tts`) jernih, musik pad ambient auto-ducking, SFX momen kunci sinkron, dan caption + lip-sync mengikuti `timing.json`.
+- [ ] **Verifikasi `ffprobe`**: Video `h264` `yuv420p` `1080×1920` `30 fps` **dan** Audio `aac` `48000 Hz` stereo terdeteksi dengan durasi cocok (`45–60 detik` untuk cerita penuh).
+

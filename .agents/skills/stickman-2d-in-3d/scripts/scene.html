@@ -2,14 +2,14 @@
 <html lang="id">
 <head>
   <meta charset="UTF-8" />
-  <title>Stickman 2D-in-3D v2 (Three.js)</title>
+  <title>Stickman 2D-in-3D v2.5 (Three.js)</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
       width: 1080px;
       height: 1920px;
       overflow: hidden;
-      background: #0d1020;
+      background: #1a1c38;
     }
     #stage {
       position: relative;
@@ -70,93 +70,80 @@
       const cfg = currentConfig;
       const isGrey = cfg.mode === 'grey';
 
-      // Subtle cinematic vignette in final mode
+      // Lighter cinematic vignette so foreground & twilight colors stay bright and vibrant
       if (!isGrey) {
-        const vig = ctx.createRadialGradient(W * 0.5, H * 0.48, W * 0.32, W * 0.5, H * 0.5, H * 0.65);
+        const vig = ctx.createRadialGradient(W * 0.5, H * 0.48, W * 0.38, W * 0.5, H * 0.5, H * 0.68);
         vig.addColorStop(0, 'rgba(0,0,0,0)');
-        vig.addColorStop(1, 'rgba(6, 8, 18, 0.42)');
+        vig.addColorStop(1, 'rgba(10, 12, 26, 0.26)');
         ctx.fillStyle = vig;
         ctx.fillRect(0, 0, W, H);
       } else {
-        // Subtle grey-draft technical overlay badge (top safe zone)
         ctx.save();
-        roundRect(ctx, 76, 86, 560, 62, 16);
+        roundRect(ctx, 76, 84, 580, 62, 16);
         ctx.fillStyle = 'rgba(30, 35, 46, 0.78)';
         ctx.fill();
         ctx.font = '700 28px "Liberation Sans", "DejaVu Sans", sans-serif';
         ctx.fillStyle = '#e8edf5';
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        ctx.fillText(`GREY DRAFT · 3D BLOCKOUT · ${t.toFixed(1)}s`, 102, 118);
+        ctx.fillText(`GREY DRAFT · 3D BLOCKOUT · ${t.toFixed(1)}s`, 102, 116);
         ctx.restore();
       }
 
-      // Opening Title Card (0.0s - intro_end) placed cleanly in upper sky zone
-      const introEnd = cfg.timeline.intro_end ?? 2.0;
+      // Sleek, non-blocking Opening Title Banner in upper sky safe zone (0.0s - 1.9s)
+      const introEnd = Math.min(cfg.timeline.intro_end ?? 1.9, 1.9);
       if (t < introEnd + 0.15) {
-        const fadeIn = smoothstep(0.0, 0.35, t);
-        const fadeOut = 1.0 - smoothstep(introEnd - 0.35, introEnd + 0.05, t);
+        const fadeIn = smoothstep(0.0, 0.28, t);
+        const fadeOut = 1.0 - smoothstep(introEnd - 0.42, introEnd + 0.08, t);
         const alpha = clamp(fadeIn * fadeOut, 0, 1);
         if (alpha > 0.01) {
           ctx.save();
           ctx.globalAlpha = alpha;
-          const cardX = 76;
-          const cardY = 200;
-          const cardW = W - 152;
-          const cardH = 368;
+          const cardX = 96;
+          const cardY = 126;
+          const cardW = W - 192;
+          const cardH = 216;
 
-          // Frosted dark glass card
-          roundRect(ctx, cardX, cardY, cardW, cardH, 34);
-          ctx.fillStyle = isGrey ? 'rgba(42, 47, 58, 0.72)' : 'rgba(14, 17, 36, 0.68)';
+          roundRect(ctx, cardX, cardY, cardW, cardH, 30);
+          ctx.fillStyle = isGrey ? 'rgba(42, 47, 58, 0.72)' : 'rgba(18, 20, 44, 0.62)';
           ctx.fill();
           ctx.lineWidth = 3;
-          ctx.strokeStyle = isGrey ? 'rgba(220, 226, 236, 0.55)' : 'rgba(116, 218, 255, 0.55)';
+          ctx.strokeStyle = isGrey ? 'rgba(220, 226, 236, 0.55)' : 'rgba(122, 236, 255, 0.62)';
           ctx.stroke();
 
-          // Pill badge
-          const badgeText = cfg.timeline.badge || 'SEGMENT ZERO · 2D-IN-3D v2';
-          const pillW = 600;
-          const pillH = 58;
-          roundRect(ctx, (W - pillW) / 2, cardY + 42, pillW, pillH, 29);
-          ctx.fillStyle = isGrey ? '#8a93a3' : '#35b4d6';
+          // Compact Pill Badge
+          const badgeText = cfg.timeline.badge || 'CAHAYA DI LEMBAH · 2D-IN-3D';
+          const pillW = 540;
+          const pillH = 44;
+          roundRect(ctx, (W - pillW) / 2, cardY + 24, pillW, pillH, 22);
+          ctx.fillStyle = isGrey ? '#8a93a3' : '#45d0ec';
           ctx.fill();
-          ctx.font = '900 30px "Liberation Sans", "DejaVu Sans", sans-serif';
+          ctx.font = '900 24px "Liberation Sans", "DejaVu Sans", sans-serif';
           ctx.fillStyle = '#0d1220';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(badgeText, W / 2, cardY + 72);
+          ctx.fillText(badgeText, W / 2, cardY + 47);
 
           // Main Title
           const title = cfg.timeline.title || 'CAHAYA DI LEMBAH';
-          ctx.font = '900 78px "Liberation Sans", "DejaVu Sans", sans-serif';
+          ctx.font = '900 70px "Liberation Sans", "DejaVu Sans", sans-serif';
           ctx.lineJoin = 'round';
-          ctx.lineWidth = 14;
+          ctx.lineWidth = 13;
           ctx.strokeStyle = '#0c0f1a';
-          ctx.strokeText(title, W / 2, cardY + 188);
+          ctx.strokeText(title, W / 2, cardY + 132);
           ctx.fillStyle = '#ffffff';
-          ctx.fillText(title, W / 2, cardY + 188);
+          ctx.fillText(title, W / 2, cardY + 132);
 
-          // Gold divider bar
-          roundRect(ctx, W / 2 - 175, cardY + 246, 350, 10, 5);
+          // Gold Accent Bar
+          roundRect(ctx, W / 2 - 150, cardY + 182, 300, 8, 4);
           ctx.fillStyle = isGrey ? '#d0d6e0' : '#FFD93D';
           ctx.fill();
-
-          // Subtitle
-          const subtitle = isGrey
-            ? 'Grey Draft 3D Blockout · 1080×1920'
-            : (cfg.timeline.subtitle || 'Three.js 3D · 1080×1920');
-          ctx.font = '700 36px "Liberation Sans", "DejaVu Sans", sans-serif';
-          ctx.lineWidth = 8;
-          ctx.strokeStyle = '#0c0f1a';
-          ctx.strokeText(subtitle, W / 2, cardY + 314);
-          ctx.fillStyle = '#e7eefc';
-          ctx.fillText(subtitle, W / 2, cardY + 314);
 
           ctx.restore();
         }
       }
 
-      // VO-Synced Captions (Safe zone: y ~ 1510px)
+      // VO-Synced Captions (Safe zone: y ~ 1545px, auto-fitted inside 940px width!)
       const caps = cfg.timeline.captions || [];
       let activeCap = null;
       for (const cap of caps) {
@@ -167,41 +154,70 @@
       }
       if (activeCap) {
         const elapsed = t - activeCap.start;
-        const pop = smoothstep(0.0, 0.14, elapsed);
-        const fadeOut = 1.0 - smoothstep(activeCap.end - 0.12, activeCap.end, t);
+        const pop = smoothstep(0.0, 0.13, elapsed);
+        const fadeOut = 1.0 - smoothstep(activeCap.end - 0.11, activeCap.end, t);
         const alpha = clamp(pop * fadeOut, 0, 1);
-        const yOffset = (1.0 - pop) * 16;
+        const yOffset = (1.0 - pop) * 14;
 
         ctx.save();
         ctx.globalAlpha = alpha;
-        ctx.font = '900 68px "Liberation Sans", "DejaVu Sans", sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.lineJoin = 'round';
         ctx.lineCap = 'round';
 
         const lines = activeCap.lines || [];
-        const lineHeight = 84;
-        const baseY = 1520 - ((lines.length - 1) * lineHeight) / 2 + yOffset;
+        // Auto-fit font size so long lines stay cleanly inside horizontal margins
+        let fontSize = 64;
+        ctx.font = `900 ${fontSize}px "Liberation Sans", "DejaVu Sans", sans-serif`;
+        let maxW = 0;
+        for (const ln of lines) {
+          maxW = Math.max(maxW, ctx.measureText(ln).width);
+        }
+        if (maxW > 930) {
+          fontSize = Math.max(44, Math.floor(fontSize * (930 / maxW)));
+          ctx.font = `900 ${fontSize}px "Liberation Sans", "DejaVu Sans", sans-serif`;
+        }
+
+        const lineHeight = Math.round(fontSize * 1.26);
+        const baseY = 1545 - ((lines.length - 1) * lineHeight) / 2 + yOffset;
         const fillCol = isGrey ? '#f0f3f8' : (activeCap.color || '#FFFFFF');
+
+        // Optional compact speaker pill above character dialog lines!
+        if (!isGrey && (activeCap.speaker === 'A' || activeCap.speaker === 'B')) {
+          const spLabel = activeCap.speaker === 'A' ? 'RAKA' : 'BIMA';
+          const spColor = activeCap.speaker === 'A' ? '#e65b45' : '#3596ee';
+          const pillW = 164;
+          const pillH = 44;
+          const pillY = baseY - lineHeight * 0.62 - 42;
+          roundRect(ctx, (W - pillW) / 2, pillY, pillW, pillH, 22);
+          ctx.fillStyle = spColor;
+          ctx.fill();
+          ctx.lineWidth = 4;
+          ctx.strokeStyle = '#0c0f18';
+          ctx.stroke();
+          ctx.save();
+          ctx.font = '900 26px "Liberation Sans", "DejaVu Sans", sans-serif';
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(spLabel, W / 2, pillY + pillH / 2 + 1);
+          ctx.restore();
+        }
 
         for (let i = 0; i < lines.length; i++) {
           const ly = baseY + i * lineHeight;
           const text = lines[i];
 
-          // Soft drop shadow
           ctx.save();
-          ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.78)';
           ctx.shadowBlur = 16;
           ctx.shadowOffsetX = 0;
-          ctx.shadowOffsetY = 8;
-          ctx.lineWidth = 15;
+          ctx.shadowOffsetY = 7;
+          ctx.lineWidth = Math.max(11, Math.round(fontSize * 0.22));
           ctx.strokeStyle = '#0c0f18';
           ctx.strokeText(text, W / 2, ly);
           ctx.restore();
 
-          // Crisp foreground fill
-          ctx.lineWidth = 14;
+          ctx.lineWidth = Math.max(10, Math.round(fontSize * 0.20));
           ctx.strokeStyle = '#0c0f18';
           ctx.strokeText(text, W / 2, ly);
           ctx.fillStyle = fillCol;
@@ -235,7 +251,7 @@
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFShadowMap;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = config.mode === 'grey' ? 1.05 : 1.12;
+      renderer.toneMappingExposure = config.mode === 'grey' ? 1.04 : 1.15;
       renderer.outputColorSpace = THREE.SRGBColorSpace;
 
       const gl = renderer.getContext();
@@ -247,7 +263,7 @@
       };
 
       scene = new THREE.Scene();
-      camera = new THREE.PerspectiveCamera(45, W / H, 0.1, 220);
+      camera = new THREE.PerspectiveCamera(46, W / H, 0.1, 220);
 
       envSys = buildValleyEnvironment(scene, config.mode);
       crystalSys = buildCrystalSystem(scene, config.mode);
@@ -255,20 +271,20 @@
       stickmanA = new Stickman3D({
         name: 'A',
         mode: config.mode,
-        tunicColor: 0xd85742,
+        tunicColor: 0xe05d46,
         hatType: 'beanie',
-        hatColor: 0xb73d31,
-        accentColor: 0xf6c945,
+        hatColor: 0xc24234,
+        accentColor: 0xffd24d,
       });
       scene.add(stickmanA.root);
 
       stickmanB = new Stickman3D({
         name: 'B',
         mode: config.mode,
-        tunicColor: 0x2d8fe8,
+        tunicColor: 0x3399f2,
         hatType: 'cap',
-        hatColor: 0x1e66b8,
-        accentColor: 0x8fd2ff,
+        hatColor: 0x2270c7,
+        accentColor: 0x99d9ff,
       });
       scene.add(stickmanB.root);
 

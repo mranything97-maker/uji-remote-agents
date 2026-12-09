@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Stickman 2D-in-3D v2 Headless Three.js Renderer
+ * Stickman 2D-in-3D v2.5 Headless Three.js Renderer
  *
  * Uses local HTTP server + Puppeteer-core + Headless Google Chrome (WebGL 2.0 via ANGLE SwiftShader)
  * to render deterministic 1080x1920 3D frames, streaming directly into FFmpeg (H.264 yuv420p + AAC audio).
@@ -33,16 +33,20 @@ function parseArgs(argv) {
     audio: null,
     output: null,
     testFrame: null,
-    testTime: 9.0,
+    testTime: 2.5,
     frameAwal: null,
+    frameHook: null,
     frameTengah: null,
+    frameEskalasi: null,
     frameAkhir: null,
     frameGrey: null,
     framesOnly: false,
     chrome: null,
     crf: '18',
     workers: 1,
-    glScale: 0.75,
+    glScale: 0.60,
+    startFrame: 0,
+    endFrame: null,
   };
   for (let i = 2; i < argv.length; i++) {
     const k = argv[i];
@@ -55,7 +59,9 @@ function parseArgs(argv) {
     else if (k === '--test-frame') args.testFrame = next();
     else if (k === '--test-time') args.testTime = Number(next());
     else if (k === '--frame-awal') args.frameAwal = next();
+    else if (k === '--frame-hook') args.frameHook = next();
     else if (k === '--frame-tengah') args.frameTengah = next();
+    else if (k === '--frame-eskalasi') args.frameEskalasi = next();
     else if (k === '--frame-akhir') args.frameAkhir = next();
     else if (k === '--frame-grey') args.frameGrey = next();
     else if (k === '--frames-only') args.framesOnly = true;
@@ -63,6 +69,8 @@ function parseArgs(argv) {
     else if (k === '--crf') args.crf = next();
     else if (k === '--workers') args.workers = Math.max(1, Number(next()));
     else if (k === '--gl-scale') args.glScale = Number(next());
+    else if (k === '--start-frame') args.startFrame = Math.max(0, Number(next()));
+    else if (k === '--end-frame') args.endFrame = Number(next());
   }
   return args;
 }
@@ -111,6 +119,7 @@ function startStaticServer(rootDir) {
 
 function defaultTimeline() {
   return {
+    story: 'short',
     title: 'CAHAYA DI LEMBAH',
     subtitle: 'Three.js 3D · 1080×1920',
     badge: 'SEGMENT ZERO · 2D-IN-3D v2',
@@ -135,6 +144,21 @@ function defaultTimeline() {
 function ensureDir(filePath) {
   if (!filePath) return;
   fs.mkdirSync(path.dirname(path.resolve(filePath)), { recursive: true });
+}
+
+function computeKeyFrameTimes(timeline) {
+  const L = timeline.landmarks || {};
+  if (timeline.story === 'full' || L.hook_ignite !== undefined) {
+    const tHook = Number((L.hook_ignite + 0.45).toFixed(2));
+    const tTengah = Number((L.dlg_b_start + 0.90).toFixed(2));
+    const tEskalasi = Number((L.shield_start + 1.80).toFixed(2));
+    const tAkhir = Number((L.cta_start + 2.35).toFixed(2));
+    return { tAwal: tHook, tHook, tTengah, tEskalasi, tAkhir, tGrey: tEskalasi };
+  }
+  const tAwal = 1.0;
+  const tTengah = Number((L.friend_end - 0.65).toFixed(2));
+  const tAkhir = Number((L.levitate_time + 2.55).toFixed(2));
+  return { tAwal, tHook: tAwal, tTengah, tEskalasi: tTengah, tAkhir, tGrey: tTengah };
 }
 
 async function launchBrowserWorker(chromePath, url, cfg) {
@@ -211,18 +235,15 @@ async function main() {
       return;
     }
 
-    // Key inspection frame timestamps (synced to active VO caption moments)
-    const L = timeline.landmarks;
-    const tAwal = 1.0; // Title card over moving 3D valley + Stickman A walking in
-    const tTengah = Number((L.friend_end - 0.65).toFixed(2)); // Both stickmen met around glowing crystal + active gold caption + 3D orbit
-    const tAkhir = Number((L.levitate_time + 2.55).toFixed(2)); // Levitating crystal + beam + amazed stickmen + payoff caption
-    const tGrey = tTengah;
+    const { tAwal, tHook, tTengah, tEskalasi, tAkhir, tGrey } = computeKeyFrameTimes(timeline);
 
     // 2. Frames-only mode (fast Grey Draft or inspection check)
     if (args.framesOnly) {
       const jobs = [
         [args.frameAwal, tAwal, 'awal'],
+        [args.frameHook, tHook, 'hook'],
         [args.frameTengah, tTengah, 'tengah'],
+        [args.frameEskalasi, tEskalasi, 'eskalasi'],
         [args.frameAkhir, tAkhir, 'akhir'],
         [args.frameGrey, tGrey, 'grey'],
       ].filter(([p]) => Boolean(p));
@@ -247,13 +268,19 @@ async function main() {
       workers.push(await launchBrowserWorker(chromePath, url, cfg));
     }
 
-    const fAwalIdx = Math.round(tAwal * fps);
-    const fTengahIdx = Math.round(tTengah * fps);
-    const fAkhirIdx = Math.round(tAkhir * fps);
     const pngTargets = new Map();
-    if (args.frameAwal) pngTargets.set(fAwalIdx, args.frameAwal);
-    if (args.frameTengah) pngTargets.set(fTengahIdx, args.frameTengah);
-    if (args.frameAkhir) pngTargets.set(fAkhirIdx, args.frameAkhir);
+    const registerPng = (ts, outPath) => {
+      if (!outPath) return;
+      const idx = clampIdx(Math.round(ts * fps), totalFrames - 1);
+      if (!pngTargets.has(idx)) pngTargets.set(idx, []);
+      pngTargets.get(idx).push(outPath);
+    };
+    const clampIdx = (v, hi) => Math.max(0, Math.min(hi, v));
+    registerPng(tAwal, args.frameAwal);
+    registerPng(tHook, args.frameHook);
+    registerPng(tTengah, args.frameTengah);
+    registerPng(tEskalasi, args.frameEskalasi);
+    registerPng(tAkhir, args.frameAkhir);
 
     const ffArgs = [
       '-y',
@@ -293,21 +320,27 @@ async function main() {
       });
     });
 
+    const fStart = Math.max(0, args.startFrame || 0);
+    const fEnd = args.endFrame !== null ? Math.min(totalFrames, args.endFrame) : totalFrames;
+    const renderCount = Math.max(0, fEnd - fStart);
+
     const tStart = performance.now();
-    console.log(`[Render] Starting ${totalFrames} frames (${duration.toFixed(2)}s @ ${fps}fps, mode=${args.mode}, workers=${workers.length})...`);
+    console.log(`[Render] Starting frames ${fStart}..${fEnd - 1} (${renderCount} of ${totalFrames}, ${duration.toFixed(2)}s @ ${fps}fps, mode=${args.mode}, workers=${workers.length})...`);
 
     const WCount = workers.length;
-    for (let base = 0; base < totalFrames; base += WCount) {
-      const batchSize = Math.min(WCount, totalFrames - base);
+    for (let base = fStart; base < fEnd; base += WCount) {
+      const batchSize = Math.min(WCount, fEnd - base);
       const batchBufs = await Promise.all(
         Array.from({ length: batchSize }, async (_, wi) => {
           const idx = base + wi;
           const t = idx / fps;
-          const jpgBuf = await workers[wi].capture(t, 'jpeg', 0.95);
+          const jpgBuf = await workers[wi].capture(t, 'jpeg', 0.92);
           if (pngTargets.has(idx)) {
-            const p = pngTargets.get(idx);
-            ensureDir(p);
-            fs.writeFileSync(p, await workers[wi].capture(t, 'png'));
+            const pngBuf = await workers[wi].capture(t, 'png');
+            for (const p of pngTargets.get(idx)) {
+              ensureDir(p);
+              fs.writeFileSync(p, pngBuf);
+            }
           }
           return jpgBuf;
         })
@@ -319,11 +352,11 @@ async function main() {
         }
       }
 
-      const done = base + batchSize;
-      if (done % 90 < WCount || done === totalFrames) {
+      const done = base + batchSize - fStart;
+      if (done % 100 < WCount || done === renderCount) {
         const elapsed = (performance.now() - tStart) / 1000;
         const rate = done / elapsed;
-        console.log(`  frame ${done}/${totalFrames} (${((done / totalFrames) * 100).toFixed(0)}%) · ${elapsed.toFixed(1)}s elapsed · ${rate.toFixed(1)} fps`);
+        console.log(`  frame ${done}/${renderCount} (${((done / renderCount) * 100).toFixed(0)}%) · ${elapsed.toFixed(1)}s elapsed · ${rate.toFixed(2)} fps`);
       }
     }
 
