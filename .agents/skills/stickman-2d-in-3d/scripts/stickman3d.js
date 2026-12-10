@@ -114,13 +114,18 @@ function seededRandom(seed) {
 }
 
 // ---------------------------------------------------------------------------
-// Valley Terrain Mathematical Heightmap
+// Valley Terrain Heightmap (Shared 120x144 Vertex Grid + Bilinear Sampling)
 // ---------------------------------------------------------------------------
+export const TERRAIN_WIDTH = 80;
+export const TERRAIN_DEPTH = 96;
+export const TERRAIN_SEG_X = 120;
+export const TERRAIN_SEG_Z = 144;
+
 export function pathCenterX(z) {
   return Math.sin(z * 0.12) * 1.35 + Math.cos(z * 0.06) * 0.30 - 0.30;
 }
 
-export function getTerrainHeight(x, z) {
+function getTerrainHeightAnalytic(x, z) {
   const px = pathCenterX(z);
   const distFromPath = Math.abs(x - px);
   const distFromClearing = Math.hypot(x, z);
@@ -145,6 +150,56 @@ export function getTerrainHeight(x, z) {
   const pathGroove = (1.0 - smoothstep(0.0, 2.0, distFromPath)) * -0.04;
 
   return wallRise * clearingFlat + undulation + backRidge + pathGroove;
+}
+
+// Precompute shared vertex height grid matching PlaneGeometry(80, 96, 120, 144) after rotateX(-PI/2)
+const TERRAIN_GRID_COLS = TERRAIN_SEG_X + 1;
+const TERRAIN_GRID_ROWS = TERRAIN_SEG_Z + 1;
+const TERRAIN_HEIGHT_GRID = new Float32Array(TERRAIN_GRID_COLS * TERRAIN_GRID_ROWS);
+{
+  const halfW = TERRAIN_WIDTH * 0.5;
+  const halfD = TERRAIN_DEPTH * 0.5;
+  const stepX = TERRAIN_WIDTH / TERRAIN_SEG_X;
+  const stepZ = TERRAIN_DEPTH / TERRAIN_SEG_Z;
+  for (let iz = 0; iz <= TERRAIN_SEG_Z; iz++) {
+    const z = -halfD + iz * stepZ;
+    const rowOff = iz * TERRAIN_GRID_COLS;
+    for (let ix = 0; ix <= TERRAIN_SEG_X; ix++) {
+      const x = -halfW + ix * stepX;
+      TERRAIN_HEIGHT_GRID[rowOff + ix] = getTerrainHeightAnalytic(x, z);
+    }
+  }
+}
+
+/**
+ * Sample terrain elevation using bilinear interpolation over the exact same vertex grid
+ * used to build the terrain PlaneGeometry mesh.
+ */
+export function getTerrainHeight(x, z) {
+  const halfW = TERRAIN_WIDTH * 0.5;
+  const halfD = TERRAIN_DEPTH * 0.5;
+  const gx = ((x + halfW) / TERRAIN_WIDTH) * TERRAIN_SEG_X;
+  const gz = ((z + halfD) / TERRAIN_DEPTH) * TERRAIN_SEG_Z;
+
+  if (gx < 0 || gx > TERRAIN_SEG_X || gz < 0 || gz > TERRAIN_SEG_Z) {
+    return getTerrainHeightAnalytic(x, z);
+  }
+
+  const ix0 = Math.min(TERRAIN_SEG_X - 1, Math.floor(gx));
+  const iz0 = Math.min(TERRAIN_SEG_Z - 1, Math.floor(gz));
+  const fx = gx - ix0;
+  const fz = gz - iz0;
+
+  const row0 = iz0 * TERRAIN_GRID_COLS;
+  const row1 = (iz0 + 1) * TERRAIN_GRID_COLS;
+  const h00 = TERRAIN_HEIGHT_GRID[row0 + ix0];
+  const h10 = TERRAIN_HEIGHT_GRID[row0 + ix0 + 1];
+  const h01 = TERRAIN_HEIGHT_GRID[row1 + ix0];
+  const h11 = TERRAIN_HEIGHT_GRID[row1 + ix0 + 1];
+
+  const h0 = h00 + (h10 - h00) * fx;
+  const h1 = h01 + (h11 - h01) * fx;
+  return h0 + (h1 - h0) * fz;
 }
 
 // ---------------------------------------------------------------------------
@@ -700,6 +755,16 @@ export class Stickman3D {
     this.legR.joint.position.set(0.14, 0.04, 0);
     this.hips.add(this.legR.joint);
 
+    // Exact foot capsule bottom envelope constants for world-space ground clamping
+    this.footRadius = 0.048 * 1.05;
+    this._footLocalSamples = [
+      new THREE.Vector3(0, 0, 0.005), // heel sphere center
+      new THREE.Vector3(0, 0, 0.075), // midsole center
+      new THREE.Vector3(0, 0, 0.145), // toe sphere center
+    ];
+    this._tmpFootWorld = new THREE.Vector3();
+    this._lastFaceState = null;
+
     this.drawFace('neutral', 0, 0, 0, 0, 0);
   }
 
@@ -725,14 +790,30 @@ export class Stickman3D {
 
   drawFace(expression = 'neutral', lookX = 0, lookY = 0, cyanGlow = 0, mouthOpen = 0, blink = 0) {
     if (this.isGrey) return;
-    const qx = Math.round(lookX * 12);
-    const qy = Math.round(lookY * 12);
-    const qg = Math.round(cyanGlow * 10);
-    const qm = Math.round(mouthOpen * 12);
-    const qb = Math.round(blink * 6);
+    // Hysteresis deadband prevents tiny frame-to-frame micro-oscillations from causing redraw pops
+    const prev = this._lastFaceState;
+    if (
+      prev &&
+      prev.expression === expression &&
+      Math.abs(lookX - prev.lookX) < 0.012 &&
+      Math.abs(lookY - prev.lookY) < 0.012 &&
+      Math.abs(cyanGlow - prev.cyanGlow) < 0.015 &&
+      Math.abs(mouthOpen - prev.mouthOpen) < 0.015 &&
+      Math.abs(blink - prev.blink) < 0.02
+    ) {
+      return;
+    }
+
+    // Fine quantization for deterministic cache key while rendering continuous sub-pixel coordinates
+    const qx = Math.round(lookX * 80);
+    const qy = Math.round(lookY * 80);
+    const qg = Math.round(cyanGlow * 50);
+    const qm = Math.round(mouthOpen * 50);
+    const qb = Math.round(blink * 30);
     const key = `${expression}_${qx}_${qy}_${qg}_${qm}_${qb}`;
     if (key === this.faceStateKey) return;
     this.faceStateKey = key;
+    this._lastFaceState = { expression, lookX, lookY, cyanGlow, mouthOpen, blink };
 
     const ctx = this.faceCtx;
     ctx.clearRect(0, 0, 512, 512);
@@ -929,7 +1010,7 @@ export class Stickman3D {
   }
 
   /**
-   * Apply a continuously interpolated joint pose dictionary + 3D gaze + lip-sync + wind physics.
+   * Apply a continuously interpolated joint pose dictionary + ground clamp + 3D gaze + lip-sync + wind physics.
    */
   applyState({
     x = 0,
@@ -945,6 +1026,8 @@ export class Stickman3D {
     mouthOpen = 0,
     badge = null, // null | '?' | '!'
     blinkSeed = 0,
+    isJump = false,
+    jumpWeight = 0,
   }) {
     const gy = getTerrainHeight(x, z);
     this.root.position.set(x, gy, z);
@@ -960,13 +1043,56 @@ export class Stickman3D {
 
     const p = poseData || zeroPose();
 
-    // Scale contact shadow slightly when jumping
-    const jumpFactor = clamp(1.0 - Math.max(0, p.hipY) * 0.9, 0.55, 1.05);
-    this.contactMesh.scale.setScalar(jumpFactor);
-
     this.hips.position.set(p.hipX, this.hipY + p.hipY, 0);
     this.torsoPivot.rotation.set(p.torsoPitch, p.torsoYaw, p.torsoRoll);
     this.torsoMesh.scale.set(p.breathScale, 1.0, p.breathScale);
+
+    this.legL.joint.rotation.set(p.lLegX, 0, p.lLegZ);
+    this.legL.knee.rotation.set(p.lKneeX, 0, 0);
+    if (this.legL.ankle) this.legL.ankle.rotation.set(p.lFootX, 0, 0);
+
+    this.legR.joint.rotation.set(p.rLegX, 0, p.rLegZ);
+    this.legR.knee.rotation.set(p.rKneeX, 0, 0);
+    if (this.legR.ankle) this.legR.ankle.rotation.set(p.rFootX, 0, 0);
+
+    this.armL.joint.rotation.set(p.lArmX, 0, p.lArmZ);
+    this.armL.knee.rotation.set(p.lElbowX, 0, 0);
+    this.armR.joint.rotation.set(p.rArmX, 0, p.rArmZ);
+    this.armR.knee.rotation.set(p.rElbowX, 0, 0);
+
+    // World-space foot ground clamping: ensure lowest stance foot touches terrain cleanly
+    // (Jump arcs are excluded when airborne, while still preventing ground penetration on takeoff/landing)
+    this.root.updateMatrixWorld(true);
+    let minClearance = Infinity;
+    const ankles = [this.legL.ankle, this.legR.ankle];
+    for (const ankle of ankles) {
+      if (!ankle) continue;
+      for (const localPt of this._footLocalSamples) {
+        this._tmpFootWorld.copy(localPt).applyMatrix4(ankle.matrixWorld);
+        const surfY = getTerrainHeight(this._tmpFootWorld.x, this._tmpFootWorld.z);
+        const clearance = (this._tmpFootWorld.y - this.footRadius) - surfY;
+        if (clearance < minClearance) minClearance = clearance;
+      }
+    }
+
+    let finalClearance = 0;
+    if (Number.isFinite(minClearance)) {
+      const GROUND_EPS = 0.002;
+      const clampDelta = GROUND_EPS - minClearance;
+      let effectiveDelta = clampDelta;
+      if (isJump || jumpWeight > 0) {
+        const jw = isJump ? Math.max(jumpWeight, 1.0) : clamp(jumpWeight, 0, 1);
+        // Never sink below ground even during jump, but allow airborne lift according to jumpWeight
+        effectiveDelta = clampDelta > 0 ? clampDelta : lerp(clampDelta, 0, jw);
+      }
+      this.root.position.y += effectiveDelta;
+      finalClearance = Math.max(0, minClearance + effectiveDelta);
+    }
+
+    // Keep contact shadow flush on terrain surface and subtly scale with airborne height
+    this.contactMesh.position.y = (gy - this.root.position.y) + 0.025;
+    const jumpFactor = clamp(1.0 - finalClearance * 0.9, 0.55, 1.05);
+    this.contactMesh.scale.setScalar(jumpFactor);
 
     // Subtle camera-readability head bias blended smoothly with lookTarget
     let extraHeadYaw = 0;
@@ -975,7 +1101,7 @@ export class Stickman3D {
     let lookY = 0;
 
     if (lookTarget) {
-      const headWorldY = gy + this.hipY + p.hipY + 1.04;
+      const headWorldY = this.root.position.y + this.hipY + p.hipY + 1.04;
       const dx = lookTarget.x - x;
       const dy = lookTarget.y - headWorldY;
       const dz = lookTarget.z - z;
@@ -1004,19 +1130,6 @@ export class Stickman3D {
       p.headRoll
     );
 
-    this.legL.joint.rotation.set(p.lLegX, 0, p.lLegZ);
-    this.legL.knee.rotation.set(p.lKneeX, 0, 0);
-    if (this.legL.ankle) this.legL.ankle.rotation.set(p.lFootX, 0, 0);
-
-    this.legR.joint.rotation.set(p.rLegX, 0, p.rLegZ);
-    this.legR.knee.rotation.set(p.rKneeX, 0, 0);
-    if (this.legR.ankle) this.legR.ankle.rotation.set(p.rFootX, 0, 0);
-
-    this.armL.joint.rotation.set(p.lArmX, 0, p.lArmZ);
-    this.armL.knee.rotation.set(p.lElbowX, 0, 0);
-    this.armR.joint.rotation.set(p.rArmX, 0, p.rArmZ);
-    this.armR.knee.rotation.set(p.rElbowX, 0, 0);
-
     // Scarf physics reacts smoothly to movement + wind storm!
     if (this.scarfTail) {
       const flutter = Math.sin(t * (5.2 + windStrength * 14.0)) * (0.14 + windStrength * 0.34);
@@ -1035,6 +1148,7 @@ export class Stickman3D {
     }
 
     this.drawFace(expression, lookX, lookY, cyanGlow, mouthOpen, blink);
+    this.root.updateMatrixWorld(true);
   }
 }
 
@@ -1222,19 +1336,28 @@ export function buildValleyEnvironment(scene, mode = 'final') {
     isGrey ? 0xfffdf8 : 0xffd6a0,
     isGrey ? 1.32 : 1.78
   );
-  dirLight.position.set(13, 19, -11);
+  const shadowMapSize = 2048;
+  const shadowHalfExtent = 14.5;
+  const shadowTexelSize = (shadowHalfExtent * 2) / shadowMapSize;
+  const lightOffset = new THREE.Vector3(13, 19, -11);
+  const lightZAxis = lightOffset.clone().normalize();
+  const lightXAxis = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), lightZAxis).normalize();
+  const lightYAxis = new THREE.Vector3().crossVectors(lightZAxis, lightXAxis).normalize();
+  const rawShadowFocus = new THREE.Vector3();
+  const snappedShadowFocus = new THREE.Vector3();
+
+  dirLight.position.copy(lightOffset);
   dirLight.castShadow = true;
-  dirLight.shadow.mapSize.width = 1024;
-  dirLight.shadow.mapSize.height = 1024;
+  dirLight.shadow.mapSize.width = shadowMapSize;
+  dirLight.shadow.mapSize.height = shadowMapSize;
   dirLight.shadow.camera.near = 2;
   dirLight.shadow.camera.far = 54;
-  const d = 14.5;
-  dirLight.shadow.camera.left = -d;
-  dirLight.shadow.camera.right = d;
-  dirLight.shadow.camera.top = d;
-  dirLight.shadow.camera.bottom = -d;
-  dirLight.shadow.bias = -0.0022;
-  dirLight.shadow.normalBias = 0.14;
+  dirLight.shadow.camera.left = -shadowHalfExtent;
+  dirLight.shadow.camera.right = shadowHalfExtent;
+  dirLight.shadow.camera.top = shadowHalfExtent;
+  dirLight.shadow.camera.bottom = -shadowHalfExtent;
+  dirLight.shadow.bias = -0.0008;
+  dirLight.shadow.normalBias = 0.09;
   scene.add(dirLight);
   scene.add(dirLight.target);
 
@@ -1247,9 +1370,14 @@ export function buildValleyEnvironment(scene, mode = 'final') {
   scene.add(fillLight);
 
   // -------------------------------------------------------------------------
-  // 3D Valley Heightmap Terrain Mesh (Brighter Richer Palette)
+  // 3D Valley Heightmap Terrain Mesh (120x144 shared grid, consistent with getTerrainHeight)
   // -------------------------------------------------------------------------
-  const terrainGeo = new THREE.PlaneGeometry(80, 96, 44, 52);
+  const terrainGeo = new THREE.PlaneGeometry(
+    TERRAIN_WIDTH,
+    TERRAIN_DEPTH,
+    TERRAIN_SEG_X,
+    TERRAIN_SEG_Z
+  );
   terrainGeo.rotateX(-Math.PI / 2);
   const posAttr = terrainGeo.attributes.position;
   const colors = new Float32Array(posAttr.count * 3);
@@ -1647,24 +1775,38 @@ export function buildValleyEnvironment(scene, mode = 'final') {
   scene.add(windGroup);
 
   const windRibbons = [];
+  const ribbonCanvas = document.createElement('canvas');
+  ribbonCanvas.width = 256;
+  ribbonCanvas.height = 32;
+  const rctx = ribbonCanvas.getContext('2d');
+  const rGradH = rctx.createLinearGradient(0, 0, 256, 0);
+  rGradH.addColorStop(0.0, 'rgba(223, 246, 255, 0.0)');
+  rGradH.addColorStop(0.22, 'rgba(223, 246, 255, 0.85)');
+  rGradH.addColorStop(0.78, 'rgba(223, 246, 255, 0.85)');
+  rGradH.addColorStop(1.0, 'rgba(223, 246, 255, 0.0)');
+  rctx.fillStyle = rGradH;
+  rctx.fillRect(0, 8, 256, 16);
+  const ribbonTex = new THREE.CanvasTexture(ribbonCanvas);
+
   const ribbonMat = new THREE.MeshBasicMaterial({
+    map: ribbonTex,
     color: 0xdff6ff,
     transparent: true,
     opacity: 0.0,
     side: THREE.DoubleSide,
     depthWrite: false,
   });
-  const ribbonGeo = new THREE.PlaneGeometry(2.8, 0.055);
-  for (let i = 0; i < 24; i++) {
+  const ribbonGeo = new THREE.PlaneGeometry(2.6, 0.065);
+  for (let i = 0; i < 20; i++) {
     const m = new THREE.Mesh(ribbonGeo, ribbonMat);
     windGroup.add(m);
     windRibbons.push({
       mesh: m,
-      y: 0.45 + rand() * 3.8,
-      z: -3.8 + rand() * 8.2,
-      speed: 7.5 + rand() * 5.5,
+      y: 0.45 + rand() * 2.25,
+      z: -3.5 + rand() * 7.6,
+      speed: 4.2 + rand() * 2.6,
       phase: rand() * 14.0,
-      scaleX: 0.7 + rand() * 0.9,
+      scaleX: 0.7 + rand() * 0.85,
     });
   }
 
@@ -1760,12 +1902,28 @@ export function buildValleyEnvironment(scene, mode = 'final') {
     fillLight,
     starsPoints,
     clouds,
-    update(t, { windStrength = 0, trailProgress = 0, focusZ = 0 } = {}) {
-      // Shift directional shadow camera gently with focusZ so shadows remain crisp when walking down trail!
+    update(t, { windStrength = 0, trailProgress = 0, focusX = 0, focusZ = 0 } = {}) {
+      // Shift directional shadow camera with action center using light-space texel snapping
+      // so shadow texels stay locked in world space (zero shadow swimming!)
+      const clampedFocusX = clamp(focusX, -12, 12);
       const clampedFocusZ = clamp(focusZ, -16, 2);
-      dirLight.position.set(13, 19, clampedFocusZ - 11);
-      dirLight.target.position.set(0, 0, clampedFocusZ);
+      const focusY = getTerrainHeight(clampedFocusX, clampedFocusZ);
+      rawShadowFocus.set(clampedFocusX, focusY, clampedFocusZ);
+
+      const snappedLx = Math.round(rawShadowFocus.dot(lightXAxis) / shadowTexelSize) * shadowTexelSize;
+      const snappedLy = Math.round(rawShadowFocus.dot(lightYAxis) / shadowTexelSize) * shadowTexelSize;
+      const lz = rawShadowFocus.dot(lightZAxis);
+
+      snappedShadowFocus
+        .set(0, 0, 0)
+        .addScaledVector(lightXAxis, snappedLx)
+        .addScaledVector(lightYAxis, snappedLy)
+        .addScaledVector(lightZAxis, lz);
+
+      dirLight.target.position.copy(snappedShadowFocus);
+      dirLight.position.copy(snappedShadowFocus).add(lightOffset);
       dirLight.target.updateMatrixWorld();
+      dirLight.updateMatrixWorld();
 
       // Storm atmosphere tint
       if (!isGrey) {
@@ -1798,20 +1956,20 @@ export function buildValleyEnvironment(scene, mode = 'final') {
       // Update 3D Wind Ribbons & Leaves
       if (!isGrey && windStrength > 0.02) {
         windGroup.visible = true;
-        ribbonMat.opacity = clamp(windStrength * 0.42, 0, 0.44);
+        ribbonMat.opacity = clamp(windStrength * 0.30, 0, 0.32);
         for (const r of windRibbons) {
           const xPos = 8.0 - ((t * r.speed + r.phase) % 16.0);
-          const yWave = Math.sin(t * 5.0 + r.phase) * 0.24;
+          const yWave = Math.sin(t * 2.4 + r.phase) * 0.12;
           r.mesh.position.set(xPos, r.y + yWave, r.z);
-          r.mesh.scale.set(r.scaleX * (0.7 + windStrength * 0.6), 1, 1);
-          r.mesh.rotation.z = -0.10 + Math.cos(t * 4.5 + r.phase) * 0.08;
+          r.mesh.scale.set(r.scaleX * (0.75 + windStrength * 0.5), 1, 1);
+          r.mesh.rotation.z = -0.08 + Math.cos(t * 2.2 + r.phase) * 0.04;
         }
         for (const lf of windLeaves) {
           const xPos = 8.5 - ((t * lf.speed + lf.phase) % 17.0);
-          const yWave = Math.sin(t * 4.2 + lf.phase) * 0.55;
-          lf.mesh.position.set(xPos, Math.max(0.25, lf.y + yWave), lf.z);
+          const yWave = Math.sin(t * 3.2 + lf.phase) * 0.42;
+          lf.mesh.position.set(xPos, Math.max(0.25, Math.min(2.65, lf.y + yWave)), lf.z);
           lf.mesh.rotation.set(t * lf.spinX, t * lf.spinY, t * 2.5);
-          lf.mesh.material.opacity = clamp(windStrength * 1.1, 0, 0.92);
+          lf.mesh.material.opacity = clamp(windStrength * 1.0, 0, 0.88);
         }
       } else {
         windGroup.visible = false;
@@ -2248,12 +2406,12 @@ function evaluateFullStoryAt(t, timeline, stickmanA, stickmanB, crystalSys, envS
     }
   }
 
-  // Wind dimming & vulnerable flicker
+  // Wind dimming & smooth vulnerable pulse (avoid high-frequency strobing at 30fps)
   const stormDim = smootherstep(tWindStart + 0.4, tShieldStart + 1.2, t) * windDown;
   const shieldWarmth = smootherstep(tShieldStart + 0.8, tPayoffStart, t) * windDown * 0.12;
   const flicker =
     windStrength > 0.05
-      ? 1.0 - windStrength * (0.42 + 0.22 * Math.sin(t * 19.0) * Math.cos(t * 11.3))
+      ? 1.0 - windStrength * (0.42 + 0.14 * Math.sin(t * 5.2) * Math.cos(t * 3.1))
       : 1.0;
 
   // Payoff explosion & soaring levitation
@@ -2296,7 +2454,7 @@ function evaluateFullStoryAt(t, timeline, stickmanA, stickmanB, crystalSys, envS
   // 2. Character Positions & Smooth Paths (distance-synced stride phases!)
   // -------------------------------------------------------------------------
   // --- Stickman A ("Raka" — Red Beanie + Yellow Scarf) ---
-  let ax, az, aYaw, aPose, aExpr = 'neutral', aLook = crystalPos, aBadge = null;
+  let ax, az, aYaw, aPose, aExpr = 'neutral', aLook = crystalPos, aBadge = null, aJumpWeight = 0;
   const aMouth = getMouthOpenFor('A', t, timeline);
 
   // Precompute walk-home progress for both characters
@@ -2412,7 +2570,8 @@ function evaluateFullStoryAt(t, timeline, stickmanA, stickmanB, crystalSys, envS
     const hopStart = tLevitate + 0.35;
     if (t >= hopStart && t <= hopStart + 0.55) {
       const hopU = (t - hopStart) / 0.55;
-      baseP = blendPose(baseP, makeCelebrateJumpPose(hopU, t), Math.sin(hopU * Math.PI) * 0.78);
+      aJumpWeight = Math.sin(hopU * Math.PI);
+      baseP = blendPose(baseP, makeCelebrateJumpPose(hopU, t), aJumpWeight * 0.78);
     }
     aPose = baseP;
     aExpr = t > tTrailStart + 0.5 ? 'happy' : 'amazed';
@@ -2441,7 +2600,7 @@ function evaluateFullStoryAt(t, timeline, stickmanA, stickmanB, crystalSys, envS
   }
 
   // --- Stickman B ("Bima" — Blue Cap + Cobalt Tunic) ---
-  let bx, bz, bYaw, bPose, bExpr = 'neutral', bLook = crystalPos, bBadge = null;
+  let bx, bz, bYaw, bPose, bExpr = 'neutral', bLook = crystalPos, bBadge = null, bJumpWeight = 0;
   const bMouth = getMouthOpenFor('B', t, timeline);
 
   if (t < tRunStart - 0.35) {
@@ -2529,7 +2688,8 @@ function evaluateFullStoryAt(t, timeline, stickmanA, stickmanB, crystalSys, envS
     const hopStart = tLevitate + 0.48;
     if (t >= hopStart && t <= hopStart + 0.55) {
       const hopU = (t - hopStart) / 0.55;
-      baseP = blendPose(baseP, makeCelebrateJumpPose(hopU, t), Math.sin(hopU * Math.PI) * 0.78);
+      bJumpWeight = Math.sin(hopU * Math.PI);
+      baseP = blendPose(baseP, makeCelebrateJumpPose(hopU, t), bJumpWeight * 0.78);
     }
     bPose = baseP;
     bExpr = t > tTrailStart + 0.5 ? 'happy' : 'amazed';
@@ -2560,8 +2720,9 @@ function evaluateFullStoryAt(t, timeline, stickmanA, stickmanB, crystalSys, envS
   // -------------------------------------------------------------------------
   // 3. Continuous C1-Smooth Camera Spline (Heroic 9:16 Framing, Zero Cropping!)
   // -------------------------------------------------------------------------
+  const focusX = t >= tWalkHome ? homeCenterX : 0.0;
   const focusZ = t >= tWalkHome ? homeZ : 0.0;
-  envSys.update(t, { windStrength, trailProgress, focusZ });
+  envSys.update(t, { windStrength, trailProgress, focusX, focusZ });
 
   // Keyframe tuple: [time, orbitAngle, radius, camHeightAboveGround, targetX, targetHeightAboveGround, targetZ, fov]
   const camKeys = [
@@ -2589,21 +2750,21 @@ function evaluateFullStoryAt(t, timeline, stickmanA, stickmanB, crystalSys, envS
 
   const [angle, radius, camH, tx, tyH, tz, fov] = sampleSplineKeys(camKeys, t);
 
-  // Subtle camera micro-shake on hook ignition, wind gusts & payoff explosion
+  // Subtle low-frequency camera sway on hook ignition, wind gusts & payoff explosion (no 30fps aliasing jitter)
   let shakeX = 0, shakeY = 0;
   if (t >= tHookIgnite && t < tHookIgnite + 0.45) {
     const d = 1.0 - (t - tHookIgnite) / 0.45;
-    shakeX += Math.sin(t * 52.0) * 0.08 * d * d;
-    shakeY += Math.cos(t * 64.0) * 0.06 * d * d;
+    shakeX += Math.sin(t * 22.0) * 0.06 * d * d;
+    shakeY += Math.cos(t * 26.0) * 0.045 * d * d;
   }
   if (windStrength > 0.15) {
-    shakeX += Math.sin(t * 19.0) * 0.032 * windStrength;
-    shakeY += Math.cos(t * 23.0) * 0.024 * windStrength;
+    shakeX += Math.sin(t * 2.8) * 0.014 * windStrength;
+    shakeY += Math.cos(t * 2.1) * 0.009 * windStrength;
   }
   if (t >= tPayoffExplode && t < tPayoffExplode + 0.80) {
     const d = 1.0 - (t - tPayoffExplode) / 0.80;
-    shakeX += Math.sin(t * 56.0) * 0.14 * d * d;
-    shakeY += Math.cos(t * 68.0) * 0.11 * d * d;
+    shakeX += Math.sin(t * 24.0) * 0.10 * d * d;
+    shakeY += Math.cos(t * 28.0) * 0.08 * d * d;
   }
 
   const targetGroundY = getTerrainHeight(tx, tz);
@@ -2617,7 +2778,7 @@ function evaluateFullStoryAt(t, timeline, stickmanA, stickmanB, crystalSys, envS
   camera.position.set(camX, finalCamY, camZ);
   camera.lookAt(tx, targetGroundY + tyH, tz);
 
-  // Apply final character poses with true 3D gaze tracking & lip-sync!
+  // Apply final character poses with true 3D gaze tracking, foot ground clamping & lip-sync!
   stickmanA.applyState({
     x: ax,
     z: az,
@@ -2632,6 +2793,7 @@ function evaluateFullStoryAt(t, timeline, stickmanA, stickmanB, crystalSys, envS
     mouthOpen: aMouth,
     badge: aBadge,
     blinkSeed: 0.7,
+    jumpWeight: aJumpWeight,
   });
 
   stickmanB.applyState({
@@ -2648,6 +2810,7 @@ function evaluateFullStoryAt(t, timeline, stickmanA, stickmanB, crystalSys, envS
     mouthOpen: bMouth,
     badge: bBadge,
     blinkSeed: 2.3,
+    jumpWeight: bJumpWeight,
   });
 }
 

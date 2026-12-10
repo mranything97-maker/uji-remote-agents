@@ -44,7 +44,7 @@ function parseArgs(argv) {
     chrome: null,
     crf: '18',
     workers: 1,
-    glScale: 0.60,
+    glScale: 1.0,
     startFrame: 0,
     endFrame: null,
   };

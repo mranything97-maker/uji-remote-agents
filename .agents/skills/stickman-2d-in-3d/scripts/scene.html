@@ -233,7 +233,7 @@
       hudCanvas = document.getElementById('hud');
       hudCtx = hudCanvas.getContext('2d');
 
-      const glScale = config.glScale ?? 0.75;
+      const glScale = config.glScale ?? 1.0;
       const glW = Math.round(W * glScale);
       const glH = Math.round(H * glScale);
       glCanvas.width = glW;
@@ -249,7 +249,7 @@
       renderer.setPixelRatio(1);
       renderer.setSize(glW, glH, false);
       renderer.shadowMap.enabled = true;
-      renderer.shadowMap.type = THREE.PCFShadowMap;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = config.mode === 'grey' ? 1.04 : 1.15;
       renderer.outputColorSpace = THREE.SRGBColorSpace;

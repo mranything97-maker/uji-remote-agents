@@ -28,12 +28,12 @@ Skill ini adalah playbook produksi sekaligus engine **Three.js 3D sungguhan + pi
 Setiap adegan v2 wajib menggunakan ruang 3D sejati dengan enam pilar berikut:
 
 1. **Geometri Dunia 3D Asli (Bukan Lapisan 2D Datar)**
-   - **Terrain Heightmap 3D**: `PlaneGeometry` yang dibentuk secara matematis (`getTerrainHeight(x, z)`) menjadi lantai lembah, jalur setapak berliku, dan tebing bukit kiri-kanan-belakang dengan *vertex color* & *flat shading* bergaya miniatur.
+   - **Terrain Heightmap 3D**: `PlaneGeometry` beresolusi tinggi (minimal `120×144` segmen) yang dibentuk dari grid vertex heightmap bersama (`getTerrainHeight(x, z)` memakai interpolasi bilinear atas grid vertex yang sama dengan mesh terrain) menjadi lantai lembah, jalur setapak berliku, dan tebing bukit kiri-kanan-belakang dengan *vertex color* & *flat shading* bergaya miniatur.
    - **Properti 3D**: pohon pinus 3D bertingkat (`ConeGeometry` + batang), batu faset 3D (`DodecahedronGeometry`), rambu kayu 3D bertekstur kanvas (`ZONA 0`), semak/bunga 3D, serta cincin puncak gunung jauh.
-   - **Seluruh objek ditempatkan tepat di elevasi terrain `getTerrainHeight(x, z)`** agar tidak pernah melayang atau tenggelam.
+   - **Seluruh objek ditempatkan tepat di elevasi permukaan mesh `getTerrainHeight(x, z)`** agar tidak pernah melayang atau tenggelam.
 2. **Pencahayaan 3D & Bayangan Asli (*Real Shadow Maps*)**
    - Wajib mengaktifkan `renderer.shadowMap.enabled = true` dengan `THREE.PCFSoftShadowMap`.
-   - Gunakan `DirectionalLight` utama dengan frustum bayangan terfokus (`1024×1024`, bias terkalibrasi agar bebas *shadow acne*), dipadukan `HemisphereLight` dingin (biru-ungu/slate) sehingga bayangan tetap bernuansa dingin dan tidak hitam mati.
+   - Gunakan `DirectionalLight` utama dengan peta bayangan `2048×2048`, bias & `normalBias` terkalibrasi (bebas *shadow acne*), serta **texel snapping** pada target cahaya mengikuti pusat aksi agar bayangan tidak berenang (*shadow swimming*), dipadukan `HemisphereLight` dingin (biru-ungu/slate) sehingga bayangan tetap bernuansa dingin dan tidak hitam mati.
    - Tambahkan `PointLight` dinamis pada objek cerita (mis. kristal) agar cahaya memantul secara nyata ke terrain, batu, pohon, dan tubuh karakter.
 3. **Atmosfer & Kedalaman 3D**
    - Gunakan `THREE.FogExp2` agar pegunungan dan pepohonan jauh menyatu halus ke horizon senja.
@@ -42,8 +42,8 @@ Setiap adegan v2 wajib menggunakan ruang 3D sejati dengan enam pilar berikut:
    - Kamera `PerspectiveCamera` wajib menggunakan FOV ramah potret 9:16 (`54°–59°`) dan melakukan kombinasi **dolly-in/out**, **orbit melingkari subjek (`angle` berubah signifikan sehingga pohon, rambu, dan gunung berotasi dalam paralaks 3D nyata)**, serta **crane up/down**.
    - **Aturan Anti-Clipping Terrain**: selalu pastikan `camera.position.y >= getTerrainHeight(camX, camZ) + 2.0` agar kamera tidak pernah menembus bukit saat mengorbit.
 5. **Karakter Stickman 2D-in-3D Bersendi (`Stickman3D`)**
-   - **Proporsi Khas**: kepala bulat besar, torso tunik berwarna, lengan/kaki garis gelap bersendi (bahu, siku, pinggul, lutut, telapak/tangan bulat) yang **semuanya melempar bayangan 3D asli (`castShadow = true`)** + *ground contact shadow* lembut di bawah kaki.
-   - **Wajah 2D Ekspresif di Ruang 3D**: mata oval putih besar, pupil terarah, alis, dan mulut dinamis (`neutral`, `curious`, `surprised`, `speaking`, `amazed`, `happy`) dirender tajam pada `CanvasTexture` di sisi depan kepala, ditambah *inverted-hull black toon outline* pada kepala, torso, tangan, dan topi/beanie/syal 3D agar terbaca seperti kartun 2D yang hidup di panggung 3D dari sudut orbit mana pun.
+   - **Proporsi Khas & Ground Clamp Kaki Wajib**: kepala bulat besar, torso tunik berwarna, lengan/kaki garis gelap bersendi (bahu, siku, pinggul, lutut, telapak/tangan bulat) yang **semuanya melempar bayangan 3D asli (`castShadow = true`)** + *ground contact shadow* lembut di bawah kaki. Setiap frame setelah pose diterapkan, posisi dunia kedua kaki dihitung dan root karakter diangkat/disesuaikan via **ground clamp** agar kaki stance terendah tepat menyentuh permukaan terrain (dikecualikan saat pose melompat/*jump arc*).
+   - **Wajah 2D Ekspresif di Ruang 3D**: mata oval putih besar, pupil terarah (dengan kuantisasi halus + hysteresis anti-pop), alis, dan mulut dinamis (`neutral`, `curious`, `surprised`, `speaking`, `amazed`, `happy`) dirender tajam pada `CanvasTexture` di sisi depan kepala, ditambah *inverted-hull black toon outline* pada kepala, torso, tangan, dan topi/beanie/syal 3D agar terbaca seperti kartun 2D yang hidup di panggung 3D dari sudut orbit mana pun.
 6. **Grey Draft 3D Blockout (`--mode grey`)**
    - Mode `grey` mengubah seluruh material menjadi tanah liat abu-abu netral studio (*clay matte*), langit/kabut abu-abu datar, tanpa efek partikel/glow, namun tetap mempertahankan pencahayaan + bayangan 3D + sudut kamera + caption untuk validasi *staging* sebelum render final.
 
@@ -119,7 +119,8 @@ Verifikasi MP4 keluaran menggunakan `ffprobe` (pastikan stream video **dan** str
 | **Durasi** | `18–20 dtk` (uji) / `45–60 dtk` (cerita penuh) | 540–1800 frame |
 | **Video Codec** | `libx264` (`H.264`), `yuv420p` | Kompatibel universal iOS/Android/web |
 | **Kualitas** | `CRF 18`, `-movflags +faststart` | Tajam untuk garis toon 3D & caption |
-| **Renderer** | Three.js WebGL2 (`PCFSoftShadowMap`, `ACESFilmicToneMapping`) | Chrome headless `--use-gl=angle --use-angle=swiftshader` |
+| **Skala WebGL (`glScale`)** | `1.0` (native `1080 × 1920`) | Wajib `1.0` untuk render produksi agar bebas shimmer upscale |
+| **Renderer** | Three.js WebGL2 (`PCFSoftShadowMap`, `2048×2048` texel-snapped, `ACESFilmicToneMapping`) | Chrome headless `--use-gl=angle --use-angle=swiftshader` |
 
 ### Audio (Wajib Ada di v2+)
 | Parameter | Nilai Wajib | Catatan |
@@ -164,7 +165,7 @@ node .agents/skills/stickman-2d-in-3d/scripts/render.mjs \
   --frames-only \
   --frame-grey renders/.tmp/full-frame-grey.png
 
-# 4. Render penuh 1080x1920 @ 30fps + Mux Audio AAC + 4 Frame PNG pemeriksaan
+# 4. Render penuh 1080x1920 @ 30fps (default --gl-scale 1.0) + Mux Audio AAC + 4 Frame PNG pemeriksaan
 node .agents/skills/stickman-2d-in-3d/scripts/render.mjs \
   --mode final \
   --timing renders/.tmp/audio_full/timing.json \
@@ -185,6 +186,8 @@ ffprobe -v error -show_entries format=duration,size:stream=codec_type,codec_name
 ## 6. Checklist Kualitas v2+ (Quality Gate)
 
 - [ ] **Bukti Headless WebGL**: Frame uji `--test-frame` berhasil dengan WebGL 2.0 + `Shadows: true` tanpa error konsol.
+- [ ] **Kontak Kaki & Konsistensi Terrain (Wajib)**: Kaki tidak boleh menembus permukaan terrain (ground clamp wajib pada setiap frame kecuali pose melompat/*jump arc*), dengan resolusi mesh terrain minimal `120×144` dan fungsi tinggi permukaan bilinear yang berbagi grid vertex yang sama dengan mesh terrain.
+- [ ] **Stabilitas Bayangan & Bebas Shimmer (Wajib)**: Shadow map `2048×2048` (`PCFSoftShadowMap`) harus *texel-snapped* mengikuti pusat aksi agar bebas *shadow swimming*; `glScale` produksi wajib `1.0` (native `1080×1920`, tanpa upscale); redraw wajah menggunakan kuantisasi halus/hysteresis agar bebas pop.
 - [ ] **Kehalusan Gerak**: Siklus jalan/lari biomekanis (anti foot-sliding), transisi pose selalu ber-easing + antisipasi, gerak idle bernapas/berkedip/menoleh, pelacakan pupil 3D, dan lip-sync dialog berfungsi alami.
 - [ ] **Framing & Pencahayaan**: Kamera spline C1 kontinyu, karakter besar dalam frame 9:16 tanpa terpotong, pencahayaan senja terang & kaya warna bebas *shadow acne*, dan foreground bawah terisi rumput/batu/bunga.
 - [ ] **Scene 3D & Efek Dinamis**: Terrain heightmap 3D, pohon/batu/rambu 3D, kabut `FogExp2`, bayangan asli `PCFSoftShadowMap`, efek angin/daun, denyut & shockwave kristal ber-easing, serta jejak cahaya menyala beruntun.
