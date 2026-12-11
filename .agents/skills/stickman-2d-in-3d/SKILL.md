@@ -5,8 +5,10 @@ file_names:
     - scripts/package.json
     - scripts/scene.html
     - scripts/stickman3d.js
+    - scripts/krakatau3d.js
     - scripts/render.mjs
     - scripts/audio_pipeline.py
+    - scripts/audio_pipeline_krakatau.py
     - scripts/stickman_engine.py
 ---
 # Skill: Stickman 2D-in-3D v2 (Three.js 3D Sungguhan + Voice-First Audio)
@@ -14,10 +16,12 @@ file_names:
 Skill ini adalah playbook produksi sekaligus engine **Three.js 3D sungguhan + pipeline audio Voice-First** untuk membuat video cerita vertikal (*YouTube Shorts / Instagram Reels / TikTok*) bergaya **stickman 2D-in-3D ala SEGMENT ZERO** secara deterministik lewat kode—tanpa AI video generator, tanpa Blender, dan tanpa GPU fisik (berjalan headless lewat Google Chrome WebGL 2.0 ANGLE SwiftShader).
 
 ### Skrip Engine v2 (`.agents/skills/stickman-2d-in-3d/scripts/`)
-- `scripts/audio_pipeline.py` — **Tahap Voice-First**: mensintesis VO Bahasa Indonesia (`edge-tts`), mengunci durasi & timestamp tiap kalimat/caption ke `timing.json`, merangkai musik pad ambient (auto-ducked di bawah VO) + SFX aksi, lalu menghasilkan master audio stereo 48 kHz (`WAV` & `M4A/AAC`).
+- `scripts/audio_pipeline.py` — **Tahap Voice-First (`full`/`short`)**: mensintesis VO Bahasa Indonesia (`edge-tts`), mengunci durasi & timestamp tiap kalimat/caption ke `timing.json`, merangkai musik pad ambient (auto-ducked di bawah VO) + SFX aksi, lalu menghasilkan master audio stereo 48 kHz (`WAV` & `M4A/AAC`).
+- `scripts/audio_pipeline_krakatau.py` — **Tahap Voice-First (Mode Peristiwa Sejarah `krakatau`)**: membaca 13 file segmen VO (`vo/seg01..13.wav`, fallback otomatis ke `edge-tts id-ID-ArdiNeural`), menormalisasi RMS + trim/pause identik, dan menghasilkan `master_audio.wav`, `master_audio.m4a`, serta `timing.json` dengan 13 landmark (`asap_awal`..`penutup`), caption per segmen, dan kartu fakta overlay.
 - `scripts/stickman3d.js` — modul **Three.js 3D**: terrain lembah heightmap 3D, pohon pinus/batu/rambu 3D, `DirectionalLight` + `HemisphereLight` + `PCFSoftShadowMap`, `FogExp2`, langit gradien + bulan + bintang + awan 3D, artefak kristal bercahaya (`PointLight` dinamis, light pillar, shockwave, partikel 3D), kelas karakter bersendi `Stickman3D`, dan evaluator koreografi cerita berbasis `timing.json`.
-- `scripts/scene.html` — viewport `1080×1920` WebGL2 + 2D HUD canvas (vignette, opening title card 2 detik, badge grey draft, caption kontras tinggi sinkron VO).
-- `scripts/render.mjs` — CLI renderer headless Node.js (`puppeteer-core` + Chrome WebGL2 + local HTTP server) yang mendukung bukti 1 frame uji (`--test-frame`), grey draft (`--mode grey`), pratinjau frame (`--frames-only`), dan streaming frame penuh langsung ke `ffmpeg` + mux audio AAC.
+- `scripts/krakatau3d.js` — modul **Three.js 3D Mode Peristiwa Sejarah `krakatau`**: terrain pesisir dataran tinggi `120×144` bilinear (`KRAKATAU_HEIGHT_GRID`), laut Selat Sunda, Gunung Krakatau + kolom abu Plinian + cincin gelombang kejut, burung menjauh, dinding tsunami, 5 rumah panggung pesisir kosong, lampion memorial, prop globe + kabut sulfur + gelombang kejut atmosfer ≥7×, serta kemunculan Anak Krakatau (1927).
+- `scripts/scene.html` — viewport `1080×1920` WebGL2 + 2D HUD canvas (vignette, opening title card, kartu fakta sejarah overlay, kartu refleksi penutup, badge grey draft, caption kontras tinggi sinkron VO).
+- `scripts/render.mjs` — CLI renderer headless Node.js (`puppeteer-core` + Chrome WebGL2 + local HTTP server) yang mendukung bukti 1 frame uji (`--test-frame`), frame per beat (`--beat-frames-dir`), sekuens frame (`--sequence`), grey draft (`--mode grey`), pratinjau frame (`--frames-only`), dan streaming frame penuh langsung ke `ffmpeg` + mux audio AAC.
 - `scripts/package.json` — dependensi Node (`three`, `puppeteer-core`).
 - *(Arsip v1)* `scripts/stickman_engine.py` — engine pseudo-3D Pillow v1 dipertahankan sebagai pembanding historis.
 

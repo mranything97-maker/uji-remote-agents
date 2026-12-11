@@ -41,6 +41,8 @@ function parseArgs(argv) {
     frameAkhir: null,
     frameGrey: null,
     framesOnly: false,
+    beatFramesDir: null,
+    sequence: null,
     chrome: null,
     crf: '18',
     workers: 1,
@@ -65,6 +67,8 @@ function parseArgs(argv) {
     else if (k === '--frame-akhir') args.frameAkhir = next();
     else if (k === '--frame-grey') args.frameGrey = next();
     else if (k === '--frames-only') args.framesOnly = true;
+    else if (k === '--beat-frames-dir') args.beatFramesDir = next();
+    else if (k === '--sequence') args.sequence = next();
     else if (k === '--chrome') args.chrome = next();
     else if (k === '--crf') args.crf = next();
     else if (k === '--workers') args.workers = Math.max(1, Number(next()));
@@ -148,6 +152,13 @@ function ensureDir(filePath) {
 
 function computeKeyFrameTimes(timeline) {
   const L = timeline.landmarks || {};
+  if (timeline.story === 'krakatau' || L.asap_awal !== undefined) {
+    const tHook = Number(((L.ledakan ?? 12.7) + 1.5).toFixed(2));
+    const tTengah = Number(((L.tsunami ?? 29.4) + 1.6).toFixed(2));
+    const tEskalasi = Number(((L.abu_global ?? 42.3) + 2.2).toFixed(2));
+    const tAkhir = Number(((L.penutup ?? 62.2) + 4.8).toFixed(2));
+    return { tAwal: Number(((L.asap_awal ?? 0.45) + 2.2).toFixed(2)), tHook, tTengah, tEskalasi, tAkhir, tGrey: tTengah };
+  }
   if (timeline.story === 'full' || L.hook_ignite !== undefined) {
     const tHook = Number((L.hook_ignite + 0.45).toFixed(2));
     const tTengah = Number((L.dlg_b_start + 0.90).toFixed(2));
@@ -232,6 +243,43 @@ async function main() {
       const dt = performance.now() - t0;
       fs.writeFileSync(args.testFrame, buf);
       console.log(`[Test Frame] Saved ${args.testFrame} (${(buf.length / 1024).toFixed(1)} KB) at t=${args.testTime}s in ${dt.toFixed(0)} ms`);
+      return;
+    }
+
+    // 1b. Per-beat Proof Frames Mode (captures 1 representative PNG per segment/landmark)
+    if (args.beatFramesDir) {
+      fs.mkdirSync(path.resolve(args.beatFramesDir), { recursive: true });
+      const segs = timeline.segments || [];
+      for (let i = 0; i < segs.length; i++) {
+        const seg = segs[i];
+        const lm = seg.landmark || seg.id || `seg${String(i + 1).padStart(2, '0')}`;
+        // Sample cleanly past transition & inside active fact-card/closing-card window
+        const frac = lm === 'penutup' ? 0.68 : lm === 'ledakan' ? 0.34 : 0.52;
+        const ts = Number((seg.start + seg.duration * frac).toFixed(3));
+        const fname = `${String(i + 1).padStart(2, '0')}-${lm}.png`;
+        const outPath = path.join(args.beatFramesDir, fname);
+        const t0 = performance.now();
+        const buf = await w0.capture(ts, 'png');
+        fs.writeFileSync(outPath, buf);
+        console.log(`[Beat ${String(i + 1).padStart(2, '0')} ${lm}] ${outPath} @ t=${ts}s (${(buf.length / 1024).toFixed(1)} KB, ${(performance.now() - t0).toFixed(0)} ms)`);
+      }
+      return;
+    }
+
+    // 1c. Consecutive Frame Sequence Capture (--sequence dir:startSec:count)
+    if (args.sequence) {
+      const [seqDir, startStr, countStr] = args.sequence.split(':');
+      const startSec = Number(startStr);
+      const count = Math.max(1, Number(countStr));
+      fs.mkdirSync(path.resolve(seqDir), { recursive: true });
+      for (let i = 0; i < count; i++) {
+        const ts = Number((startSec + i / fps).toFixed(4));
+        const outPath = path.join(seqDir, `f${String(i + 1).padStart(2, '0')}.png`);
+        const t0 = performance.now();
+        const buf = await w0.capture(ts, 'png');
+        fs.writeFileSync(outPath, buf);
+        console.log(`[Seq ${String(i + 1).padStart(2, '0')}/${count}] ${outPath} @ t=${ts.toFixed(3)}s (${(performance.now() - t0).toFixed(0)} ms)`);
+      }
       return;
     }
 

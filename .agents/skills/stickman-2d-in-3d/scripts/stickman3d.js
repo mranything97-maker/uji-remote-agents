@@ -60,7 +60,7 @@ export function easeInOutCubic(x) {
  * Evaluate a C1-smooth Catmull-Rom / cubic Hermite curve over timestamped vector keyframes.
  * Ensures continuous camera velocity with zero stop-start jerks at keyframe boundaries.
  */
-function sampleSplineKeys(keys, t) {
+export function sampleSplineKeys(keys, t) {
   if (t <= keys[0][0]) return keys[0].slice(1);
   const last = keys.length - 1;
   if (t >= keys[last][0]) return keys[last].slice(1);
@@ -105,7 +105,7 @@ function sampleSplineKeys(keys, t) {
   return out;
 }
 
-function seededRandom(seed) {
+export function seededRandom(seed) {
   let s = seed >>> 0;
   return () => {
     s = (s * 1664525 + 1013904223) >>> 0;
@@ -475,6 +475,38 @@ export function makeCelebrateJumpPose(jumpU, t) {
   p.rArmX = -2.35; p.rArmZ = 0.55; p.rElbowX = -0.25;
   p.lLegX = 0.22 * arc; p.lKneeX = 0.45 * arc;
   p.rLegX = -0.22 * arc; p.rKneeX = 0.45 * arc;
+  return p;
+}
+
+/** Hands pressed tightly over ears, hunched against the 1883 acoustic shockwave */
+export function makeCoverEarsPose(t, seed = 0) {
+  const p = zeroPose();
+  const tremor = Math.sin(t * 14.0 + seed) * 0.02;
+  p.hipY = -0.08;
+  p.torsoPitch = 0.16 + tremor;
+  p.torsoRoll = Math.sin(t * 6.0 + seed) * 0.03;
+  p.headPitch = 0.12;
+  p.headRoll = Math.sin(t * 8.0 + seed) * 0.04;
+  p.lLegX = 0.14; p.lKneeX = 0.30; p.lLegZ = 0.10;
+  p.rLegX = -0.12; p.rKneeX = 0.28; p.rLegZ = -0.10;
+  // Upper arms angled up-outward & forearms bent sharply inward so hands cover ears visibly
+  p.lArmX = -2.35; p.lArmZ = -0.58; p.lElbowX = -1.25;
+  p.rArmX = -2.35; p.rArmZ = 0.58; p.rElbowX = -1.25;
+  return p;
+}
+
+/** Quiet, respectful solemn posture with slight head bow for memorial beat */
+export function makeSolemnBowPose(t, seed = 0) {
+  const p = makeIdlePose(t, seed);
+  const breath = Math.sin(t * 1.6 + seed);
+  p.hipY = -0.02 + breath * 0.01;
+  p.torsoPitch = 0.11;
+  p.headPitch = 0.22;
+  p.headYaw = 0;
+  p.headRoll = 0.02 * Math.sin(t * 0.6 + seed);
+  p.lArmX = -0.45; p.lArmZ = -0.12; p.lElbowX = -0.58;
+  p.rArmX = -0.45; p.rArmZ = 0.12; p.rElbowX = -0.58;
+  p.lKneeX = 0.08; p.rKneeX = 0.08;
   return p;
 }
 
@@ -918,14 +950,15 @@ export class Stickman3D {
       ctx.beginPath();
       if (expression === 'surprised' || expression === 'amazed') {
         ctx.arc(ex, eyeY - 78, 42, Math.PI * 1.15, Math.PI * 1.85);
-      } else if (expression === 'worried') {
-        // Inner corners raised anxiously
+      } else if (expression === 'worried' || expression === 'solemn') {
+        // Inner corners raised gently (anxious for worried, soft reverent for solemn)
+        const rise = expression === 'solemn' ? 10 : 14;
         if (side < 0) {
-          ctx.moveTo(ex - 36, eyeY - 68);
-          ctx.quadraticCurveTo(ex + 2, eyeY - 82, ex + 34, eyeY - 96);
+          ctx.moveTo(ex - 36, eyeY - 70);
+          ctx.quadraticCurveTo(ex + 2, eyeY - 82, ex + 34, eyeY - 82 - rise);
         } else {
-          ctx.moveTo(ex - 34, eyeY - 96);
-          ctx.quadraticCurveTo(ex - 2, eyeY - 82, ex + 36, eyeY - 68);
+          ctx.moveTo(ex - 34, eyeY - 82 - rise);
+          ctx.quadraticCurveTo(ex - 2, eyeY - 82, ex + 36, eyeY - 70);
         }
       } else if (expression === 'determined') {
         // Inner corners furrowed downward with resolve
@@ -986,6 +1019,11 @@ export class Stickman3D {
       ctx.moveTo(224, my + 12);
       ctx.quadraticCurveTo(256, my - 10, 288, my + 12);
       ctx.stroke();
+    } else if (expression === 'solemn') {
+      ctx.beginPath();
+      ctx.moveTo(228, my + 6);
+      ctx.quadraticCurveTo(256, my + 2, 284, my + 6);
+      ctx.stroke();
     } else if (expression === 'determined') {
       ctx.beginPath();
       ctx.moveTo(222, my + 4);
@@ -1028,8 +1066,9 @@ export class Stickman3D {
     blinkSeed = 0,
     isJump = false,
     jumpWeight = 0,
+    getHeightFn = getTerrainHeight,
   }) {
-    const gy = getTerrainHeight(x, z);
+    const gy = getHeightFn(x, z);
     this.root.position.set(x, gy, z);
     this.bodyGroup.rotation.y = facingYaw;
 
@@ -1069,7 +1108,7 @@ export class Stickman3D {
       if (!ankle) continue;
       for (const localPt of this._footLocalSamples) {
         this._tmpFootWorld.copy(localPt).applyMatrix4(ankle.matrixWorld);
-        const surfY = getTerrainHeight(this._tmpFootWorld.x, this._tmpFootWorld.z);
+        const surfY = getHeightFn(this._tmpFootWorld.x, this._tmpFootWorld.z);
         const clearance = (this._tmpFootWorld.y - this.footRadius) - surfY;
         if (clearance < minClearance) minClearance = clearance;
       }

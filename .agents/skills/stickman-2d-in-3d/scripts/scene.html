@@ -42,11 +42,16 @@
       clamp,
       smoothstep,
     } from '/stickman3d.js';
+    import {
+      buildKrakatauEnvironment,
+      evaluateKrakatauStoryAt,
+    } from '/krakatau3d.js';
 
     const W = 1080;
     const H = 1920;
 
     let renderer, scene, camera, envSys, crystalSys, stickmanA, stickmanB;
+    let isKrakatauStory = false;
     let hudCanvas, hudCtx;
     let currentConfig = null;
 
@@ -62,6 +67,26 @@
       ctx.lineTo(x, y + r);
       ctx.quadraticCurveTo(x, y, x + r, y);
       ctx.closePath();
+    }
+
+    function drawWrappedCentered(ctx, text, cx, startY, maxWidth, lineHeight) {
+      const words = text.split(' ');
+      const lines = [];
+      let cur = '';
+      for (const w of words) {
+        const test = cur ? `${cur} ${w}` : w;
+        if (ctx.measureText(test).width > maxWidth && cur) {
+          lines.push(cur);
+          cur = w;
+        } else {
+          cur = test;
+        }
+      }
+      if (cur) lines.push(cur);
+      const totalH = (lines.length - 1) * lineHeight;
+      for (let i = 0; i < lines.length; i++) {
+        ctx.fillText(lines[i], cx, startY - totalH * 0.5 + i * lineHeight);
+      }
     }
 
     function drawHud(t) {
@@ -90,9 +115,36 @@
         ctx.restore();
       }
 
-      // Sleek, non-blocking Opening Title Banner in upper sky safe zone (0.0s - 1.9s)
+      // Opening Title Banner
       const introEnd = Math.min(cfg.timeline.intro_end ?? 1.9, 1.9);
-      if (t < introEnd + 0.15) {
+      if (isKrakatauStory) {
+        // Compact non-blocking documentary header pill at top so it never overlaps seg1 fact card
+        if (!isGrey && t < introEnd + 0.45) {
+          const fadeIn = smoothstep(0.0, 0.25, t);
+          const fadeOut = 1.0 - smoothstep(introEnd, introEnd + 0.42, t);
+          const alpha = clamp(fadeIn * fadeOut, 0, 1);
+          if (alpha > 0.01) {
+            ctx.save();
+            ctx.globalAlpha = alpha;
+            const pillW = 680;
+            const pillH = 56;
+            const px = (W - pillW) / 2;
+            const py = 74;
+            roundRect(ctx, px, py, pillW, pillH, 28);
+            ctx.fillStyle = 'rgba(14, 18, 28, 0.78)';
+            ctx.fill();
+            ctx.lineWidth = 2.5;
+            ctx.strokeStyle = 'rgba(245, 166, 35, 0.72)';
+            ctx.stroke();
+            ctx.font = '900 26px "Liberation Sans", "DejaVu Sans", sans-serif';
+            ctx.fillStyle = '#FFD97D';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(cfg.timeline.title ? `${cfg.timeline.title} · PERISTIWA SEJARAH` : 'KRAKATAU 1883 · PERISTIWA SEJARAH', W / 2, py + pillH / 2 + 1);
+            ctx.restore();
+          }
+        }
+      } else if (t < introEnd + 0.15) {
         const fadeIn = smoothstep(0.0, 0.28, t);
         const fadeOut = 1.0 - smoothstep(introEnd - 0.42, introEnd + 0.08, t);
         const alpha = clamp(fadeIn * fadeOut, 0, 1);
@@ -139,6 +191,131 @@
           ctx.fillStyle = isGrey ? '#d0d6e0' : '#FFD93D';
           ctx.fill();
 
+          ctx.restore();
+        }
+      }
+
+      // Historical Fact Card Overlay (for Krakatau & documentary modes)
+      const factCards = cfg.timeline.fact_cards || [];
+      let activeFact = null;
+      for (const fc of factCards) {
+        if (t >= fc.start && t <= fc.end) {
+          activeFact = fc;
+          break;
+        }
+      }
+      if (activeFact) {
+        const fIn = smoothstep(activeFact.start, activeFact.start + 0.24, t);
+        const fOut = 1.0 - smoothstep(activeFact.end - 0.22, activeFact.end, t);
+        const alpha = clamp(fIn * fOut, 0, 1);
+        if (alpha > 0.01) {
+          const slideY = (1.0 - fIn) * -14;
+          const hasSec = Boolean(activeFact.secondary);
+          const cardX = 76;
+          const cardY = 160 + slideY;
+          const cardW = W - 152;
+          const cardH = hasSec ? 156 : 112;
+          const accent = isGrey ? '#d0d6e0' : (activeFact.accent || '#FFD93D');
+
+          ctx.save();
+          ctx.globalAlpha = alpha;
+
+          // Card drop shadow + dark translucent panel
+          ctx.save();
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.52)';
+          ctx.shadowBlur = 24;
+          ctx.shadowOffsetY = 8;
+          roundRect(ctx, cardX, cardY, cardW, cardH, 24);
+          ctx.fillStyle = isGrey ? 'rgba(38, 43, 54, 0.84)' : 'rgba(13, 17, 27, 0.82)';
+          ctx.fill();
+          ctx.restore();
+
+          roundRect(ctx, cardX, cardY, cardW, cardH, 24);
+          ctx.lineWidth = 2.5;
+          ctx.strokeStyle = isGrey ? 'rgba(210, 216, 226, 0.45)' : 'rgba(255, 255, 255, 0.22)';
+          ctx.stroke();
+
+          // Colored Left Accent Bar
+          roundRect(ctx, cardX + 18, cardY + 20, 12, cardH - 40, 6);
+          ctx.fillStyle = accent;
+          ctx.fill();
+
+          // Primary Fact Text (auto-fit inside card width)
+          const textX = cardX + 54;
+          const maxTextW = cardW - 82;
+          let priSize = 44;
+          ctx.font = `900 ${priSize}px "Liberation Sans", "DejaVu Sans", sans-serif`;
+          const priW = ctx.measureText(activeFact.primary).width;
+          if (priW > maxTextW) {
+            priSize = Math.max(30, Math.floor(priSize * (maxTextW / priW)));
+            ctx.font = `900 ${priSize}px "Liberation Sans", "DejaVu Sans", sans-serif`;
+          }
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(activeFact.primary, textX, hasSec ? cardY + 56 : cardY + cardH / 2 + 1);
+
+          // Optional Secondary Fact Detail
+          if (hasSec) {
+            let secSize = 31;
+            ctx.font = `700 ${secSize}px "Liberation Sans", "DejaVu Sans", sans-serif`;
+            const secW = ctx.measureText(activeFact.secondary).width;
+            if (secW > maxTextW) {
+              secSize = Math.max(22, Math.floor(secSize * (maxTextW / secW)));
+              ctx.font = `700 ${secSize}px "Liberation Sans", "DejaVu Sans", sans-serif`;
+            }
+            ctx.fillStyle = isGrey ? '#d8dee8' : accent;
+            ctx.fillText(activeFact.secondary, textX, cardY + 110);
+          }
+
+          ctx.restore();
+        }
+      }
+
+      // Closing Question Overlay Card (seg13 penutup)
+      const cc = cfg.timeline.closing_card;
+      if (cc && t >= cc.start && t <= cc.end) {
+        const cIn = smoothstep(cc.start, cc.start + 0.40, t);
+        const alpha = clamp(cIn, 0, 1);
+        if (alpha > 0.01) {
+          const slideY = (1.0 - cIn) * -16;
+          const cardX = 76;
+          const cardY = 160 + slideY;
+          const cardW = W - 152;
+          const cardH = 224;
+
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.save();
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.56)';
+          ctx.shadowBlur = 28;
+          ctx.shadowOffsetY = 10;
+          roundRect(ctx, cardX, cardY, cardW, cardH, 28);
+          ctx.fillStyle = isGrey ? 'rgba(38, 43, 54, 0.86)' : 'rgba(13, 18, 32, 0.84)';
+          ctx.fill();
+          ctx.restore();
+
+          roundRect(ctx, cardX, cardY, cardW, cardH, 28);
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = isGrey ? 'rgba(215, 222, 232, 0.55)' : 'rgba(255, 217, 61, 0.65)';
+          ctx.stroke();
+
+          // Pill Header
+          const pillW = 540;
+          const pillH = 40;
+          roundRect(ctx, (W - pillW) / 2, cardY + 22, pillW, pillH, 20);
+          ctx.fillStyle = isGrey ? '#9aa2b0' : '#FFD93D';
+          ctx.fill();
+          ctx.font = '900 22px "Liberation Sans", "DejaVu Sans", sans-serif';
+          ctx.fillStyle = '#111622';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(cc.label || 'REFLEKSI SEJARAH · KRAKATAU 1883', W / 2, cardY + 43);
+
+          // Closing Question Text
+          ctx.font = '900 42px "Liberation Sans", "DejaVu Sans", sans-serif';
+          ctx.fillStyle = '#ffffff';
+          drawWrappedCentered(ctx, cc.question, W / 2, cardY + 138, cardW - 96, 54);
           ctx.restore();
         }
       }
@@ -263,10 +440,19 @@
       };
 
       scene = new THREE.Scene();
-      camera = new THREE.PerspectiveCamera(46, W / H, 0.1, 220);
+      camera = new THREE.PerspectiveCamera(46, W / H, 0.1, 260);
 
-      envSys = buildValleyEnvironment(scene, config.mode);
-      crystalSys = buildCrystalSystem(scene, config.mode);
+      isKrakatauStory =
+        config.timeline?.story === 'krakatau' ||
+        config.timeline?.landmarks?.asap_awal !== undefined;
+
+      if (isKrakatauStory) {
+        envSys = buildKrakatauEnvironment(scene, config.mode);
+        crystalSys = null;
+      } else {
+        envSys = buildValleyEnvironment(scene, config.mode);
+        crystalSys = buildCrystalSystem(scene, config.mode);
+      }
 
       stickmanA = new Stickman3D({
         name: 'A',
@@ -294,7 +480,11 @@
     let outCanvas, outCtx;
 
     window.renderAt = function renderAt(t) {
-      evaluateStoryAt(t, currentConfig.timeline, stickmanA, stickmanB, crystalSys, envSys, camera);
+      if (isKrakatauStory) {
+        evaluateKrakatauStoryAt(t, currentConfig.timeline, stickmanA, stickmanB, envSys, camera);
+      } else {
+        evaluateStoryAt(t, currentConfig.timeline, stickmanA, stickmanB, crystalSys, envSys, camera);
+      }
       renderer.render(scene, camera);
       drawHud(t);
       return true;
