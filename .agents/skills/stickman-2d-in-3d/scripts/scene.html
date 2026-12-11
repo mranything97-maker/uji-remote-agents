@@ -89,6 +89,126 @@
       }
     }
 
+    let resolvedCaptions = [];
+
+    function chunkWordsMax3(text, maxWords = 3) {
+      const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+      if (words.length === 0) return [];
+      const sentences = [];
+      let cur = [];
+      for (const w of words) {
+        cur.push(w);
+        if (/[.?!]$/.test(w)) {
+          sentences.push(cur);
+          cur = [];
+        }
+      }
+      if (cur.length > 0) sentences.push(cur);
+
+      const pages = [];
+      for (const sent of sentences) {
+        const n = sent.length;
+        let i = 0;
+        while (i < n) {
+          const rem = n - i;
+          if (rem === maxWords + 1 && maxWords >= 3) {
+            pages.push(sent.slice(i, i + 2).join(' '));
+            pages.push(sent.slice(i + 2, i + 4).join(' '));
+            i += 4;
+          } else {
+            const take = Math.min(maxWords, rem);
+            pages.push(sent.slice(i, i + take).join(' '));
+            i += take;
+          }
+        }
+      }
+      return pages;
+    }
+
+    function buildResolvedCaptions(timeline, isKrakatau, maxWords = 3) {
+      const origCaps = Array.isArray(timeline?.captions) ? timeline.captions : [];
+      const lookupColor = (mid, fallback = '#FFFFFF') => {
+        for (const oc of origCaps) {
+          if (mid >= (oc.start ?? 0) - 0.05 && mid <= (oc.end ?? 0) + 0.05) {
+            return oc.color || fallback;
+          }
+        }
+        return fallback;
+      };
+
+      const segs = Array.isArray(timeline?.segments) ? timeline.segments : [];
+      if (isKrakatau && segs.length > 0) {
+        const out = [];
+        for (const seg of segs) {
+          const pages = chunkWordsMax3(seg.text || '', maxWords);
+          if (pages.length === 0) continue;
+          const start = Number(seg.start ?? 0);
+          const end = Number(seg.end ?? start + Number(seg.duration ?? 0.5));
+          const dur = Math.max(0.05, end - start);
+          const weights = pages.map((p) => Math.max(1, p.length));
+          const totalW = weights.reduce((a, b) => a + b, 0);
+          let cur = start;
+          for (let i = 0; i < pages.length; i++) {
+            const isLast = i === pages.length - 1;
+            const nxt = isLast ? end : cur + dur * (weights[i] / totalW);
+            const mid = 0.5 * (cur + nxt);
+            out.push({
+              segment_id: seg.id || `seg${String(seg.num ?? '').padStart(2, '0')}`,
+              landmark: seg.landmark || '',
+              speaker: seg.speaker || 'narrator',
+              page: i + 1,
+              page_count: pages.length,
+              start: Number(cur.toFixed(3)),
+              end: Number(nxt.toFixed(3)),
+              lines: [pages[i]],
+              color: lookupColor(mid, '#FFFFFF'),
+              is_segment_last: isLast,
+            });
+            cur = nxt;
+          }
+        }
+        return out;
+      }
+
+      // Fallback / legacy full & short modes: split any caption entry exceeding maxWords
+      const out = [];
+      for (const cap of origCaps) {
+        const rawLines = Array.isArray(cap.lines) ? cap.lines : [String(cap.text || '')];
+        const joined = rawLines.join(' ').trim();
+        const words = joined ? joined.split(/\s+/) : [];
+        if (words.length <= maxWords) {
+          out.push(cap);
+          continue;
+        }
+        const pages = chunkWordsMax3(joined, maxWords);
+        const start = Number(cap.start ?? 0);
+        const end = Number(cap.end ?? start + 0.5);
+        const dur = Math.max(0.05, end - start);
+        const weights = pages.map((p) => Math.max(1, p.length));
+        const totalW = weights.reduce((a, b) => a + b, 0);
+        let cur = start;
+        for (let i = 0; i < pages.length; i++) {
+          const isLast = i === pages.length - 1;
+          const nxt = isLast ? end : cur + dur * (weights[i] / totalW);
+          out.push({
+            ...cap,
+            page: i + 1,
+            page_count: pages.length,
+            start: Number(cur.toFixed(3)),
+            end: Number(nxt.toFixed(3)),
+            lines: [pages[i]],
+            is_segment_last: isLast,
+          });
+          cur = nxt;
+        }
+      }
+      return out;
+    }
+
+    window.getResolvedCaptions = function getResolvedCaptions() {
+      return resolvedCaptions;
+    };
+
     function drawHud(t) {
       const ctx = hudCtx;
       ctx.clearRect(0, 0, W, H);
@@ -320,21 +440,25 @@
         }
       }
 
-      // VO-Synced Captions (Safe zone: y ~ 1545px, auto-fitted inside 940px width!)
-      const caps = cfg.timeline.captions || [];
+      // VO-Synced Captions (Max 3 words per page, safe zone y ~ 1545px, >=90px left/right margin!)
+      const caps = resolvedCaptions.length > 0 ? resolvedCaptions : (cfg.timeline.captions || []);
       let activeCap = null;
       for (const cap of caps) {
-        if (t >= cap.start && t <= cap.end) {
+        const inRange = cap.is_segment_last ? (t >= cap.start && t <= cap.end) : (t >= cap.start && t < cap.end);
+        if (inRange) {
           activeCap = cap;
           break;
         }
       }
       if (activeCap) {
+        const capDur = Math.max(0.05, activeCap.end - activeCap.start);
+        const fadeInWin = Math.min(0.07, capDur * 0.22);
+        const fadeOutWin = Math.min(0.06, capDur * 0.20);
         const elapsed = t - activeCap.start;
-        const pop = smoothstep(0.0, 0.13, elapsed);
-        const fadeOut = 1.0 - smoothstep(activeCap.end - 0.11, activeCap.end, t);
+        const pop = smoothstep(0.0, fadeInWin, elapsed);
+        const fadeOut = 1.0 - smoothstep(activeCap.end - fadeOutWin, activeCap.end, t);
         const alpha = clamp(pop * fadeOut, 0, 1);
-        const yOffset = (1.0 - pop) * 14;
+        const yOffset = (1.0 - pop) * 10;
 
         ctx.save();
         ctx.globalAlpha = alpha;
@@ -344,16 +468,26 @@
         ctx.lineCap = 'round';
 
         const lines = activeCap.lines || [];
-        // Auto-fit font size so long lines stay cleanly inside horizontal margins
+        // Auto-fit font size so glyphs + stroke stay strictly inside safe horizontal margin (900px of 1080px -> >=90px/side)
+        const safeMaxW = 900;
         let fontSize = 64;
-        ctx.font = `900 ${fontSize}px "Liberation Sans", "DejaVu Sans", sans-serif`;
-        let maxW = 0;
-        for (const ln of lines) {
-          maxW = Math.max(maxW, ctx.measureText(ln).width);
-        }
-        if (maxW > 930) {
-          fontSize = Math.max(44, Math.floor(fontSize * (930 / maxW)));
-          ctx.font = `900 ${fontSize}px "Liberation Sans", "DejaVu Sans", sans-serif`;
+        const measureWithStroke = (fs) => {
+          ctx.font = `900 ${fs}px "Liberation Sans", "DejaVu Sans", sans-serif`;
+          const strokePad = Math.max(11, Math.round(fs * 0.22));
+          let mw = 0;
+          for (const ln of lines) {
+            mw = Math.max(mw, ctx.measureText(ln).width + strokePad);
+          }
+          return mw;
+        };
+        let totalW = measureWithStroke(fontSize);
+        if (totalW > safeMaxW) {
+          fontSize = Math.max(28, Math.floor(fontSize * (safeMaxW / totalW)));
+          totalW = measureWithStroke(fontSize);
+          while (totalW > safeMaxW && fontSize > 28) {
+            fontSize -= 2;
+            totalW = measureWithStroke(fontSize);
+          }
         }
 
         const lineHeight = Math.round(fontSize * 1.26);
@@ -445,6 +579,8 @@
       isKrakatauStory =
         config.timeline?.story === 'krakatau' ||
         config.timeline?.landmarks?.asap_awal !== undefined;
+
+      resolvedCaptions = buildResolvedCaptions(config.timeline, isKrakatauStory, 3);
 
       if (isKrakatauStory) {
         envSys = buildKrakatauEnvironment(scene, config.mode);

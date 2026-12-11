@@ -1,0 +1,128 @@
+{
+  "max_words_per_page": 3,
+  "total_segments": 13,
+  "total_pages_all_segments": 62,
+  "max_rendered_width_px": 899.7,
+  "min_side_margin_px": 90.2,
+  "k09_seg09_abu_global": [
+    {
+      "segment": "k09 (seg09_abu_global)",
+      "page": 1,
+      "text": "Abu vulkanik membubung",
+      "start": 61.318,
+      "end": 62.937,
+      "font_size_px": 64,
+      "margin_each_side_px": 133
+    },
+    {
+      "segment": "k09 (seg09_abu_global)",
+      "page": 2,
+      "text": "setinggi delapan puluh",
+      "start": 62.937,
+      "end": 64.557,
+      "font_size_px": 64,
+      "margin_each_side_px": 184.5
+    },
+    {
+      "segment": "k09 (seg09_abu_global)",
+      "page": 3,
+      "text": "kilometer, menyelimuti langit",
+      "start": 64.557,
+      "end": 66.692,
+      "font_size_px": 64,
+      "margin_each_side_px": 93.8
+    },
+    {
+      "segment": "k09 (seg09_abu_global)",
+      "page": 4,
+      "text": "dan menurunkan suhu",
+      "start": 66.692,
+      "end": 68.09,
+      "font_size_px": 64,
+      "margin_each_side_px": 189.9
+    },
+    {
+      "segment": "k09 (seg09_abu_global)",
+      "page": 5,
+      "text": "bumi selama bertahun-tahun.",
+      "start": 68.09,
+      "end": 70.078,
+      "font_size_px": 63,
+      "margin_each_side_px": 93.7
+    }
+  ],
+  "k13_seg13_penutup": [
+    {
+      "segment": "k13 (seg13_penutup)",
+      "page": 1,
+      "text": "Gunung itu hancur",
+      "start": 91.023,
+      "end": 92.487,
+      "font_size_px": 64,
+      "margin_each_side_px": 246.8
+    },
+    {
+      "segment": "k13 (seg13_penutup)",
+      "page": 2,
+      "text": "dalam hitungan jam,",
+      "start": 92.487,
+      "end": 94.124,
+      "font_size_px": 64,
+      "margin_each_side_px": 223.6
+    },
+    {
+      "segment": "k13 (seg13_penutup)",
+      "page": 3,
+      "text": "tetapi gaungnya masih",
+      "start": 94.124,
+      "end": 95.933,
+      "font_size_px": 64,
+      "margin_each_side_px": 186.3
+    },
+    {
+      "segment": "k13 (seg13_penutup)",
+      "page": 4,
+      "text": "mengelilingi bumi hingga",
+      "start": 95.933,
+      "end": 98.001,
+      "font_size_px": 64,
+      "margin_each_side_px": 147.2
+    },
+    {
+      "segment": "k13 (seg13_penutup)",
+      "page": 5,
+      "text": "hari ini.",
+      "start": 98.001,
+      "end": 98.776,
+      "font_size_px": 64,
+      "margin_each_side_px": 419.2
+    },
+    {
+      "segment": "k13 (seg13_penutup)",
+      "page": 6,
+      "text": "Menurutmu, bisakah bencana",
+      "start": 98.776,
+      "end": 101.016,
+      "font_size_px": 63,
+      "margin_each_side_px": 90.2
+    },
+    {
+      "segment": "k13 (seg13_penutup)",
+      "page": 7,
+      "text": "sebesar ini",
+      "start": 101.016,
+      "end": 101.963,
+      "font_size_px": 64,
+      "margin_each_side_px": 365.8
+    },
+    {
+      "segment": "k13 (seg13_penutup)",
+      "page": 8,
+      "text": "terjadi lagi?",
+      "start": 101.963,
+      "end": 103.083,
+      "font_size_px": 64,
+      "margin_each_side_px": 353.4
+    }
+  ]
+}

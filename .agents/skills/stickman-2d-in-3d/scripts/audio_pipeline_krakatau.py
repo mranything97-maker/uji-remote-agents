@@ -626,22 +626,66 @@ async def build_krakatau_audio_and_timing(
                 "question": cc["question"],
             }
 
-        # Build VO-synced captions per segment
-        chunks = item.get("caption_chunks") or [{"text": [item["text"]], "color": "#FFFFFF", "weight": 1.0}]
-        total_w = sum(c.get("weight", 1.0) for c in chunks)
+        # Build VO-synced captions per segment: max 3 words per page, distributed
+        # proportionally by character length inside [seg_start, seg_end] (verbatim word order).
+        raw_words = item["text"].strip().split()
+        sentences: List[List[str]] = []
+        cur_sent: List[str] = []
+        for w in raw_words:
+            cur_sent.append(w)
+            if w.endswith((".", "?", "!")):
+                sentences.append(cur_sent)
+                cur_sent = []
+        if cur_sent:
+            sentences.append(cur_sent)
+
+        pages: List[str] = []
+        max_words = 3
+        for sent in sentences:
+            n_w = len(sent)
+            wi = 0
+            while wi < n_w:
+                rem = n_w - wi
+                if rem == max_words + 1 and max_words >= 3:
+                    pages.append(" ".join(sent[wi : wi + 2]))
+                    pages.append(" ".join(sent[wi + 2 : wi + 4]))
+                    wi += 4
+                else:
+                    take = min(max_words, rem)
+                    pages.append(" ".join(sent[wi : wi + take]))
+                    wi += take
+
+        # Preserve segment accent colors from original chunk metadata by midpoint fraction
+        style_chunks = item.get("caption_chunks") or [{"color": "#FFFFFF", "weight": 1.0}]
+        style_total_w = sum(c.get("weight", 1.0) for c in style_chunks)
+
+        def pick_page_color(frac: float) -> str:
+            acc = 0.0
+            for sc in style_chunks:
+                acc += sc.get("weight", 1.0) / style_total_w
+                if frac <= acc + 1e-6:
+                    return sc.get("color", "#FFFFFF")
+            return style_chunks[-1].get("color", "#FFFFFF")
+
+        page_weights = [max(1, len(p)) for p in pages]
+        total_chars = sum(page_weights)
         c_cur = seg_start
-        for ci, ch in enumerate(chunks):
-            ch_dur = seg_dur * (ch.get("weight", 1.0) / total_w)
-            ch_end = seg_end if ci == len(chunks) - 1 else c_cur + ch_dur
+        for pi, (page_text, pw) in enumerate(zip(pages, page_weights)):
+            is_last = pi == len(pages) - 1
+            ch_end = seg_end if is_last else c_cur + seg_dur * (pw / total_chars)
+            mid_frac = ((0.5 * (c_cur + ch_end)) - seg_start) / max(1e-6, seg_dur)
             captions.append(
                 {
                     "segment_id": item["id"],
                     "landmark": item["landmark"],
-                    "speaker": ch.get("speaker", "narrator"),
+                    "speaker": item.get("speaker", "narrator"),
+                    "page": pi + 1,
+                    "page_count": len(pages),
                     "start": round(c_cur, 3),
-                    "end": round(ch_end + (0.14 if ci == len(chunks) - 1 else -0.02), 3),
-                    "lines": ch["text"],
-                    "color": ch.get("color", "#FFFFFF"),
+                    "end": round(ch_end, 3),
+                    "lines": [page_text],
+                    "color": pick_page_color(mid_frac),
+                    "is_segment_last": is_last,
                 }
             )
             c_cur = ch_end
