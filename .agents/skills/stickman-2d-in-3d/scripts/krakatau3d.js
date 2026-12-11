@@ -899,16 +899,16 @@ export function buildKrakatauEnvironment(scene, mode = 'final') {
     swayPalms.push({ crown, phase: rand() * 6.28 });
   }
 
-  // Placed well outside the central witness, retreat corridor & left camera tracking path
+  // Placed well outside the central witness, retreat corridor, shadow rays & camera tracking path
   const palmSpots = [
     [-6.2, 0.4, 1.10, 1],
-    [5.6, 1.2, 1.08, -1],
+    [6.4, 0.8, 1.08, -1],
     [-9.6, 4.6, 1.20, 1],
-    [6.6, 5.0, 1.15, -1],
+    [8.6, 5.4, 1.15, -1],
     [-8.2, -3.2, 1.05, 1],
-    [8.0, -3.6, 1.05, -1],
+    [8.2, -3.6, 1.05, -1],
     [-9.4, 8.8, 1.18, 1],
-    [5.0, 8.8, 1.16, -1],
+    [6.2, 9.0, 1.16, -1],
   ];
   for (const [px, pz, ps, lean] of palmSpots) addPalmTree(px, pz, ps, lean);
 
@@ -1012,9 +1012,11 @@ export function buildKrakatauEnvironment(scene, mode = 'final') {
     });
   }
 
-  // --- 3D Earth Globe Prop + Sulfur Haze + 7x Shockwave Rings (abu_global & gelombang_kejut) ---
+  // --- 3D Earth Globe Prop + Unified Sulfur Haze Shader + 7x Shockwave Rings ---
+  // Strict explicit renderOrder (10 -> 11 -> 12 -> 13..16) and fog:false prevent co-centered
+  // transparent painter-sort tie flips and guarantee zero 1-frame brown-disc ash overlay jumps!
   const globeGroup = new THREE.Group();
-  globeGroup.position.set(0, 5.4, -2.8);
+  globeGroup.position.set(0, 7.6, -2.8);
   globeGroup.visible = false;
   scene.add(globeGroup);
 
@@ -1022,49 +1024,87 @@ export function buildKrakatauEnvironment(scene, mode = 'final') {
   const earthTex = makeEarthMapTexture(isGrey);
   const earthMat = new THREE.MeshStandardMaterial({
     map: earthTex,
-    roughness: 0.62,
-    metalness: 0.08,
+    emissiveMap: earthTex,
+    emissive: new THREE.Color(isGrey ? 0x606060 : 0xffffff),
+    emissiveIntensity: isGrey ? 0.18 : 0.34,
+    roughness: 0.68,
+    metalness: 0.04,
+    fog: false,
   });
   const earthMesh = new THREE.Mesh(new THREE.SphereGeometry(globeRadius, 48, 32), earthMat);
+  earthMesh.renderOrder = 10;
   // Rotate so Sunda Strait (lon ~105.4°E) faces clearly toward the camera!
   earthMesh.rotation.y = -Math.PI * 0.5 - THREE.MathUtils.degToRad(105.42);
   globeGroup.add(earthMesh);
 
-  // Subtle glowing atmospheric rim around globe
+  // Subtle glowing atmospheric rim behind/around globe (strictly ordered after opaque earth)
   const atmoMat = new THREE.MeshBasicMaterial({
     color: isGrey ? 0xd2d8e2 : 0x7cb8e8,
     transparent: true,
-    opacity: 0.16,
+    opacity: 0.18,
     side: THREE.BackSide,
     depthWrite: false,
+    fog: false,
   });
   const atmoMesh = new THREE.Mesh(new THREE.SphereGeometry(globeRadius * 1.07, 36, 24), atmoMat);
+  atmoMesh.renderOrder = 11;
   globeGroup.add(atmoMesh);
 
-  // Translucent sulfur-ash haze shell & equatorial dust band (smooth, steady -> zero flicker!)
-  const sulfurMat = new THREE.MeshStandardMaterial({
-    color: isGrey ? 0xbec5d0 : 0xc4b078,
-    emissive: isGrey ? 0x000000 : 0x5c4f30,
-    emissiveIntensity: 0.25,
-    roughness: 0.9,
+  // Single unified feathered sulfur-ash haze shell (replaces dual untextured brown spheres!)
+  // Combines smooth equatorial sulfur-dust band + soft Fresnel limb haze; continents always stay crisp.
+  const sulfurHazeMat = new THREE.ShaderMaterial({
     transparent: true,
-    opacity: 0.0,
     depthWrite: false,
+    depthTest: true,
+    fog: false,
+    side: THREE.FrontSide,
+    uniforms: {
+      uSulfurAlpha: { value: 0.0 },
+      uPhase: { value: 0.0 },
+      uColorBand: { value: new THREE.Color(isGrey ? 0xc2c8d2 : 0xd2c08a) },
+      uColorLimb: { value: new THREE.Color(isGrey ? 0xb0b8c4 : 0xa59b84) },
+    },
+    vertexShader: `
+      varying vec3 vNormalView;
+      varying vec3 vViewDir;
+      varying vec3 vLocalDir;
+      void main() {
+        vLocalDir = normalize(position);
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vNormalView = normalize(normalMatrix * normal);
+        vViewDir = normalize(-mvPos.xyz);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      uniform float uSulfurAlpha;
+      uniform float uPhase;
+      uniform vec3 uColorBand;
+      uniform vec3 uColorLimb;
+      varying vec3 vNormalView;
+      varying vec3 vViewDir;
+      varying vec3 vLocalDir;
+      void main() {
+        float ndv = clamp(dot(normalize(vNormalView), normalize(vViewDir)), 0.0, 1.0);
+        float fresnel = pow(1.0 - ndv, 2.0);
+        // Smooth Gaussian equatorial volcanic sulfur band (zero hard edges!)
+        float latBand = exp(-pow(vLocalDir.y / 0.46, 2.0));
+        float lon = atan(vLocalDir.x, vLocalDir.z);
+        float wisp = 0.88 + 0.12 * sin(lon * 2.0 - uPhase) * cos(vLocalDir.y * 3.0 + uPhase * 0.4);
+        vec3 col = mix(uColorBand, uColorLimb, fresnel * 0.65);
+        // Strictly capped alpha so continents & Sunda Strait marker never wash into a flat brown disc
+        float alpha = uSulfurAlpha * clamp(latBand * 0.25 * wisp + fresnel * 0.34, 0.0, 0.44);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
   });
-  const sulfurBand = new THREE.Mesh(
-    new THREE.SphereGeometry(globeRadius * 1.11, 36, 20, 0, Math.PI * 2, Math.PI * 0.28, Math.PI * 0.44),
-    sulfurMat
+  const sulfurHazeMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(globeRadius * 1.095, 48, 32),
+    sulfurHazeMat
   );
-  globeGroup.add(sulfurBand);
-
-  const sulfurVeilMat = new THREE.MeshBasicMaterial({
-    color: isGrey ? 0xaeb6c2 : 0x8d887c,
-    transparent: true,
-    opacity: 0.0,
-    depthWrite: false,
-  });
-  const sulfurVeil = new THREE.Mesh(new THREE.SphereGeometry(globeRadius * 1.16, 32, 20), sulfurVeilMat);
-  globeGroup.add(sulfurVeil);
+  sulfurHazeMesh.renderOrder = 12;
+  sulfurHazeMesh.visible = false;
+  globeGroup.add(sulfurHazeMesh);
 
   // Axis aligned to Krakatau point on globe (for spherical-cap shockwaves wrapping Earth 7x!)
   const waveAxisGroup = new THREE.Group();
@@ -1080,17 +1120,20 @@ export function buildKrakatauEnvironment(scene, mode = 'final') {
       opacity: 0.0,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      fog: false,
     });
     const wRing = new THREE.Mesh(new THREE.TorusGeometry(1.0, 0.042, 12, 64), wMat);
+    wRing.renderOrder = 13 + i;
     wRing.visible = false;
     waveAxisGroup.add(wRing);
     globeWaves.push({ mesh: wRing, mat: wMat, idx: i });
   }
 
-  // Dedicated steady soft documentary light for the Globe prop
-  const globeLight = new THREE.PointLight(0xddeeff, 0.0, 22, 1.4);
-  globeLight.position.set(2.4, 7.6, 2.2);
+  // Dedicated steady soft documentary light for the Globe prop (fixed position, zero jitter)
+  const globeLight = new THREE.PointLight(0xe6f0fa, 0.0, 28, 1.3);
+  globeLight.position.set(3.2, 10.2, 5.4);
   scene.add(globeLight);
+  let lastSulfurAlpha = -1.0;
 
   // Reusable color objects (zero per-frame allocation)
   const colTop = new THREE.Color();
@@ -1101,6 +1144,10 @@ export function buildKrakatauEnvironment(scene, mode = 'final') {
   const colSea = new THREE.Color();
   const colSeaEm = new THREE.Color();
   const colSun = new THREE.Color();
+  const colDir = new THREE.Color();
+  const colHemiSky = new THREE.Color();
+  const colHemiGnd = new THREE.Color();
+  const setCol = (dst, val) => (val && val.isColor ? dst.copy(val) : dst.setHex(val));
 
   return {
     dirLight,
@@ -1122,6 +1169,8 @@ export function buildKrakatauEnvironment(scene, mode = 'final') {
         seaEmissive = 0x082032,
         dirIntensity = 1.82,
         dirColor = 0xffe4bc,
+        hemiSkyColor = 0xbdd6f5,
+        hemiGroundColor = 0x4b5563,
         hemiIntensity = 1.28,
         sunOpacity = 0.45,
         sunColor = 0xffd290,
@@ -1164,16 +1213,19 @@ export function buildKrakatauEnvironment(scene, mode = 'final') {
       dirLight.target.updateMatrixWorld();
       dirLight.updateMatrixWorld();
 
-      // 2. Smooth atmosphere, sky, fog & lighting updates
+      // 2. Continuous floating-point atmosphere, sky, fog & lighting updates (zero 8-bit integer steps!)
       if (!isGrey) {
-        colTop.setHex(skyTop);
-        colMid.setHex(skyMid);
-        colHor.setHex(skyHorizon);
-        colBot.setHex(skyBottom);
-        colFog.setHex(fogColor);
-        colSea.setHex(seaColor);
-        colSeaEm.setHex(seaEmissive);
-        colSun.setHex(sunColor);
+        setCol(colTop, skyTop);
+        setCol(colMid, skyMid);
+        setCol(colHor, skyHorizon);
+        setCol(colBot, skyBottom);
+        setCol(colFog, fogColor);
+        setCol(colSea, seaColor);
+        setCol(colSeaEm, seaEmissive);
+        setCol(colSun, sunColor);
+        setCol(colDir, dirColor);
+        setCol(colHemiSky, hemiSkyColor);
+        setCol(colHemiGnd, hemiGroundColor);
 
         skyMat.uniforms.topColor.value.copy(colTop);
         skyMat.uniforms.midColor.value.copy(colMid);
@@ -1187,8 +1239,10 @@ export function buildKrakatauEnvironment(scene, mode = 'final') {
 
         oceanMat.color.copy(colSea);
         oceanMat.emissive.copy(colSeaEm);
-        dirLight.color.setHex(dirColor);
+        dirLight.color.copy(colDir);
         dirLight.intensity = dirIntensity;
+        hemiLight.color.copy(colHemiSky);
+        hemiLight.groundColor.copy(colHemiGnd);
         hemiLight.intensity = hemiIntensity;
 
         sunSprite.material.color.copy(colSun);
@@ -1353,22 +1407,25 @@ export function buildKrakatauEnvironment(scene, mode = 'final') {
         memorialLight.intensity = 0;
       }
 
-      // 11. 3D Earth Globe Prop + Sulfur Haze + 7x Atmospheric Shockwave Rings
-      if (globeAlpha > 0.01) {
+      // 11. 3D Earth Globe Prop + Unified Sulfur Haze Shader + 7x Atmospheric Shockwave Rings
+      if (globeAlpha > 0.005) {
         globeGroup.visible = true;
-        const sc = easeOutCubic(globeAlpha);
+        const sc = easeOutCubic(clamp(globeAlpha, 0, 1));
         globeGroup.scale.setScalar(Math.max(0.01, sc));
-        globeGroup.position.y = lerp(4.8, 7.6, sc);
+        globeGroup.position.y = lerp(5.4, 7.6, sc);
         // Very slow, buttery-smooth steady rotation (zero high-frequency shimmer!)
         earthMesh.rotation.y = -Math.PI * 0.5 - THREE.MathUtils.degToRad(105.42) + Math.sin(t * 0.14) * 0.14;
-        globeLight.position.set(2.4, 9.8, 4.5);
-        globeLight.intensity = globeAlpha * 4.8;
+        globeLight.intensity = sc * 3.6;
 
-        sulfurBand.visible = sulfurAlpha > 0.01;
-        sulfurVeil.visible = sulfurAlpha > 0.01;
-        sulfurBand.rotation.y = t * 0.10;
-        sulfurMat.opacity = clamp(sulfurAlpha * 0.48, 0, 0.52);
-        sulfurVeilMat.opacity = clamp(sulfurAlpha * 0.18, 0, 0.22);
+        // Hysteresis-stabilized continuous sulfur haze (single shader layer, strict renderOrder=12, zero brown-disc jumps!)
+        const targetSulfur = clamp(sulfurAlpha, 0, 1);
+        if (lastSulfurAlpha < 0 || Math.abs(targetSulfur - lastSulfurAlpha) >= 0.0025 || targetSulfur === 0 || targetSulfur === 1) {
+          lastSulfurAlpha = targetSulfur;
+        }
+        const effSulfur = lastSulfurAlpha * sc;
+        sulfurHazeMesh.visible = effSulfur > 0.001;
+        sulfurHazeMat.uniforms.uSulfurAlpha.value = effSulfur;
+        sulfurHazeMat.uniforms.uPhase.value = t * 0.16;
 
         if (!isGrey && globeWaveCycle >= 0) {
           // 7+ atmospheric waves propagating pole-to-pole from Krakatau across globe surface!
@@ -1382,7 +1439,7 @@ export function buildKrakatauEnvironment(scene, mode = 'final') {
               const ringZ = Math.cos(theta) * (globeRadius * 1.045);
               gw.mesh.position.set(0, 0, ringZ);
               gw.mesh.scale.set(ringR, ringR, 1.0);
-              gw.mat.opacity = Math.sin(theta) * 0.88 * clamp(globeAlpha, 0, 1);
+              gw.mat.opacity = Math.sin(theta) * 0.88 * sc;
             } else {
               gw.mesh.visible = false;
             }
@@ -1392,7 +1449,9 @@ export function buildKrakatauEnvironment(scene, mode = 'final') {
         }
       } else {
         globeGroup.visible = false;
+        sulfurHazeMesh.visible = false;
         globeLight.intensity = 0;
+        lastSulfurAlpha = 0.0;
       }
 
       // 12. Anak Krakatau (1927) Emerging from Calm Caldera
@@ -1449,123 +1508,131 @@ export function evaluateKrakatauStoryAt(t, timeline, stickmanA, stickmanB, envSy
   const uTsunami = smootherstep(t6 - 0.3, t6 + 0.7, t);
   const uPesisir = smootherstep(t7 - 0.25, t7 + 0.6, t);
   const uKorban = smootherstep(t8 - 0.5, t8 + 1.0, t);
-  const uAbu = smootherstep(t9 - 0.5, t9 + 0.9, t);
+  const uAbu = smootherstep(t9 - 0.5, t9 + 0.70, t);
   const uGel = smootherstep(t10 - 0.4, t10 + 0.7, t);
-  const uSenja = smootherstep(t11 - 0.5, t11 + 1.1, t);
-  const uAnak = smootherstep(t12 - 0.5, t12 + 1.2, t);
+  const uSenja = smootherstep(t11 - 0.5, t11 + 0.70, t);
+  const uAnak = smootherstep(t12 - 0.45, t12 + 1.05, t);
   const uPenutup = smootherstep(t13 - 0.5, t13 + 1.1, t);
 
-  // Smooth palette interpolation helper
-  const mixHex = (cA, cB, a) => {
+  // Continuous floating-point THREE.Color blending (eliminates 8-bit integer step jumps in sky & lighting!)
+  const tmpTargetCol = new THREE.Color();
+  const mixCol = (colObj, targetHex, a) => {
     const u = clamp(a, 0, 1);
-    const r = Math.round(lerp((cA >> 16) & 255, (cB >> 16) & 255, u));
-    const g = Math.round(lerp((cA >> 8) & 255, (cB >> 8) & 255, u));
-    const b = Math.round(lerp(cA & 255, cB & 255, u));
-    return (r << 16) | (g << 8) | b;
+    if (u <= 0) return colObj;
+    tmpTargetCol.setHex(targetHex);
+    return colObj.lerp(tmpTargetCol, u);
   };
 
-  // Multi-beat sky palette (clean, smooth, zero noise!)
-  let skyTop = 0x2a66a3;
-  let skyMid = 0x76b2d8;
-  let skyHorizon = 0xf4d8a8;
-  let skyBottom = 0x254c6b;
-  let fogColor = 0x78a3c2;
+  // Multi-beat sky palette (continuous float RGB, zero integer rounding shimmer!)
+  const skyTop = new THREE.Color(0x2a66a3);
+  const skyMid = new THREE.Color(0x76b2d8);
+  const skyHorizon = new THREE.Color(0xf4d8a8);
+  const skyBottom = new THREE.Color(0x254c6b);
+  const fogColor = new THREE.Color(0x78a3c2);
   let fogDensity = 0.0072;
-  let seaColor = 0x1d6287;
-  let seaEmissive = 0x092438;
-  let dirColor = 0xffe6bf;
+  const seaColor = new THREE.Color(0x1d6287);
+  const seaEmissive = new THREE.Color(0x092438);
+  const dirColor = new THREE.Color(0xffe6bf);
+  const hemiSkyColor = new THREE.Color(0xbdd6f5);
+  const hemiGroundColor = new THREE.Color(0x4b5563);
   let dirIntensity = 1.85;
   let hemiIntensity = 1.32;
   let sunOpacity = 0.42;
-  let sunColor = 0xffe2a8;
+  const sunColor = new THREE.Color(0xffe2a8);
   let sunY = 18.0;
 
   // ancaman -> brooding overcast
-  skyTop = mixHex(skyTop, 0x262d3c, uAncaman);
-  skyMid = mixHex(skyMid, 0x4b5364, uAncaman);
-  skyHorizon = mixHex(skyHorizon, 0x918171, uAncaman);
-  fogColor = mixHex(fogColor, 0x525763, uAncaman);
-  seaColor = mixHex(seaColor, 0x1b3f54, uAncaman);
+  mixCol(skyTop, 0x262d3c, uAncaman);
+  mixCol(skyMid, 0x4b5364, uAncaman);
+  mixCol(skyHorizon, 0x918171, uAncaman);
+  mixCol(fogColor, 0x525763, uAncaman);
+  mixCol(seaColor, 0x1b3f54, uAncaman);
   dirIntensity = lerp(dirIntensity, 1.32, uAncaman);
   hemiIntensity = lerp(hemiIntensity, 1.08, uAncaman);
   sunOpacity = lerp(sunOpacity, 0.14, uAncaman);
 
   // ledakan & energi -> fiery volcanic orange sky
   const fireWindow = uLedakan * (1.0 - uDentuman * 0.72);
-  skyTop = mixHex(skyTop, 0x2b151a, fireWindow);
-  skyMid = mixHex(skyMid, 0x8f341b, fireWindow);
-  skyHorizon = mixHex(skyHorizon, 0xff8b3d, fireWindow);
-  fogColor = mixHex(fogColor, 0x82442c, fireWindow);
-  seaColor = mixHex(seaColor, 0x452b28, fireWindow);
-  seaEmissive = mixHex(seaEmissive, 0x4a1e0c, fireWindow);
-  dirColor = mixHex(dirColor, 0xffae66, fireWindow);
+  mixCol(skyTop, 0x2b151a, fireWindow);
+  mixCol(skyMid, 0x8f341b, fireWindow);
+  mixCol(skyHorizon, 0xff8b3d, fireWindow);
+  mixCol(fogColor, 0x82442c, fireWindow);
+  mixCol(seaColor, 0x452b28, fireWindow);
+  mixCol(seaEmissive, 0x4a1e0c, fireWindow);
+  mixCol(dirColor, 0xffae66, fireWindow);
   dirIntensity = lerp(dirIntensity, 1.75, fireWindow);
 
   // dentuman / tsunami / pesisir -> stormy dark slate sea
   const stormSea = uDentuman * (1.0 - uKorban);
-  skyTop = mixHex(skyTop, 0x1f2838, stormSea);
-  skyMid = mixHex(skyMid, 0x484e5c, stormSea);
-  skyHorizon = mixHex(skyHorizon, 0x9e7d64, stormSea);
-  fogColor = mixHex(fogColor, 0x4e5460, stormSea);
-  seaColor = mixHex(seaColor, 0x16445e, stormSea);
-  dirColor = mixHex(dirColor, 0xdce4f0, stormSea);
+  mixCol(skyTop, 0x1f2838, stormSea);
+  mixCol(skyMid, 0x484e5c, stormSea);
+  mixCol(skyHorizon, 0x9e7d64, stormSea);
+  mixCol(fogColor, 0x4e5460, stormSea);
+  mixCol(seaColor, 0x16445e, stormSea);
+  mixCol(dirColor, 0xdce4f0, stormSea);
   dirIntensity = lerp(dirIntensity, 1.48, stormSea);
   hemiIntensity = lerp(hemiIntensity, 1.15, stormSea);
 
   // korban -> deep reverent indigo twilight
   const memWin = uKorban * (1.0 - uAbu);
-  skyTop = mixHex(skyTop, 0x101730, memWin);
-  skyMid = mixHex(skyMid, 0x253257, memWin);
-  skyHorizon = mixHex(skyHorizon, 0x5c506b, memWin);
-  fogColor = mixHex(fogColor, 0x232c47, memWin);
-  seaColor = mixHex(seaColor, 0x12223d, memWin);
-  seaEmissive = mixHex(seaEmissive, 0x10182b, memWin);
+  mixCol(skyTop, 0x101730, memWin);
+  mixCol(skyMid, 0x253257, memWin);
+  mixCol(skyHorizon, 0x5c506b, memWin);
+  mixCol(fogColor, 0x232c47, memWin);
+  mixCol(seaColor, 0x12223d, memWin);
+  mixCol(seaEmissive, 0x10182b, memWin);
   dirIntensity = lerp(dirIntensity, 0.92, memWin);
   hemiIntensity = lerp(hemiIntensity, 0.92, memWin);
 
   // abu_global & gelombang_kejut -> clean steady dark volcanic ash twilight (ultra-low flicker!)
   const ashWin = uAbu * (1.0 - uSenja);
-  skyTop = mixHex(skyTop, 0x1b1e25, ashWin);
-  skyMid = mixHex(skyMid, 0x31353e, ashWin);
-  skyHorizon = mixHex(skyHorizon, 0x575a62, ashWin);
-  fogColor = mixHex(fogColor, 0x2f333c, ashWin);
-  fogDensity = lerp(fogDensity, 0.011, ashWin);
-  seaColor = mixHex(seaColor, 0x212730, ashWin);
-  dirColor = mixHex(dirColor, 0xd2d8e4, ashWin);
+  mixCol(skyTop, 0x1b1e25, ashWin);
+  mixCol(skyMid, 0x31353e, ashWin);
+  mixCol(skyHorizon, 0x575a62, ashWin);
+  mixCol(fogColor, 0x2f333c, ashWin);
+  fogDensity = lerp(fogDensity, 0.010, ashWin);
+  mixCol(seaColor, 0x212730, ashWin);
+  mixCol(dirColor, 0xd2d8e4, ashWin);
+  mixCol(hemiSkyColor, 0xc4ccd8, ashWin);
+  mixCol(hemiGroundColor, 0x3f444f, ashWin);
   dirIntensity = lerp(dirIntensity, 1.12, ashWin);
   hemiIntensity = lerp(hemiIntensity, 1.05, ashWin);
   sunOpacity = lerp(sunOpacity, 0.0, ashWin);
 
-  // senja_merah -> iconic blood-red volcanic sunset!
+  // senja_merah -> iconic blood-red volcanic sunset with harmonized twilight character fill!
   const redWin = uSenja * (1.0 - uAnak);
-  skyTop = mixHex(skyTop, 0x2a0c1a, redWin);
-  skyMid = mixHex(skyMid, 0x991f2a, redWin);
-  skyHorizon = mixHex(skyHorizon, 0xed5636, redWin);
-  skyBottom = mixHex(skyBottom, 0x451218, redWin);
-  fogColor = mixHex(fogColor, 0x7d292a, redWin);
-  seaColor = mixHex(seaColor, 0x4f1c24, redWin);
-  seaEmissive = mixHex(seaEmissive, 0x380e12, redWin);
-  dirColor = mixHex(dirColor, 0xff8d68, redWin);
-  dirIntensity = lerp(dirIntensity, 1.62, redWin);
-  hemiIntensity = lerp(hemiIntensity, 1.18, redWin);
+  mixCol(skyTop, 0x2a0c1a, redWin);
+  mixCol(skyMid, 0x991f2a, redWin);
+  mixCol(skyHorizon, 0xed5636, redWin);
+  mixCol(skyBottom, 0x451218, redWin);
+  mixCol(fogColor, 0x7d292a, redWin);
+  mixCol(seaColor, 0x4f1c24, redWin);
+  mixCol(seaEmissive, 0x380e12, redWin);
+  mixCol(dirColor, 0xff9a7a, redWin);
+  mixCol(hemiSkyColor, 0xd9a8bc, redWin);
+  mixCol(hemiGroundColor, 0x56323c, redWin);
+  dirIntensity = lerp(dirIntensity, 1.48, redWin);
+  hemiIntensity = lerp(hemiIntensity, 1.24, redWin);
   sunOpacity = lerp(sunOpacity, 0.86, redWin);
-  sunColor = mixHex(sunColor, 0xff623e, redWin);
+  mixCol(sunColor, 0xff623e, redWin);
   sunY = lerp(sunY, 8.5, redWin);
 
   // anak_krakatau & penutup -> solemn clearing indigo-amber horizon
-  skyTop = mixHex(skyTop, 0x1b2c52, uAnak);
-  skyMid = mixHex(skyMid, 0x49618a, uAnak);
-  skyHorizon = mixHex(skyHorizon, 0xda9868, uAnak);
-  skyBottom = mixHex(skyBottom, 0x1d2d45, uAnak);
-  fogColor = mixHex(fogColor, 0x4a5f80, uAnak);
+  mixCol(skyTop, 0x1b2c52, uAnak);
+  mixCol(skyMid, 0x49618a, uAnak);
+  mixCol(skyHorizon, 0xda9868, uAnak);
+  mixCol(skyBottom, 0x1d2d45, uAnak);
+  mixCol(fogColor, 0x4a5f80, uAnak);
   fogDensity = lerp(fogDensity, 0.0074, uAnak);
-  seaColor = mixHex(seaColor, 0x1c496e, uAnak);
-  seaEmissive = mixHex(seaEmissive, 0x0d2138, uAnak);
-  dirColor = mixHex(dirColor, 0xffddb0, uAnak);
+  mixCol(seaColor, 0x1c496e, uAnak);
+  mixCol(seaEmissive, 0x0d2138, uAnak);
+  mixCol(dirColor, 0xffddb0, uAnak);
+  mixCol(hemiSkyColor, 0xbcd4f2, uAnak);
+  mixCol(hemiGroundColor, 0x4a5468, uAnak);
   dirIntensity = lerp(dirIntensity, 1.68, uAnak);
   hemiIntensity = lerp(hemiIntensity, 1.24, uAnak);
   sunOpacity = lerp(sunOpacity, 0.52, uAnak);
-  sunColor = mixHex(sunColor, 0xffc882, uAnak);
+  mixCol(sunColor, 0xffc882, uAnak);
   sunY = lerp(sunY, 12.5, uAnak);
 
   // --- Volcano, Shockwave, Birds, Tsunami, Village, Lanterns, Globe, Anak Krakatau ---
@@ -1596,10 +1663,11 @@ export function evaluateKrakatauStoryAt(t, timeline, stickmanA, stickmanB, envSy
   const lanternAlpha =
     smootherstep(t8 - 0.2, t8 + 1.1, t) * (1.0 - smootherstep(t9 - 0.3, t9 + 0.6, t));
 
+  // Smooth, monotonic Globe & Sulfur Ash transitions (no 1-frame overlay jumps!)
   const globeAlpha =
-    smootherstep(t9 - 0.2, t9 + 0.9, t) * (1.0 - smootherstep(t11 - 0.5, t11 + 0.5, t));
+    smootherstep(t9 - 0.25, t9 + 0.75, t) * (1.0 - smootherstep(t11 - 0.55, t11 + 0.35, t));
   const sulfurAlpha =
-    smootherstep(t9 + 0.2, t9 + 1.4, t) * (1.0 - smootherstep(t10 + 0.3, t10 + 1.4, t));
+    smootherstep(t9 - 0.05, t9 + 0.95, t) * (1.0 - smootherstep(t10 + 0.25, t10 + 1.25, t));
 
   let globeWaveCycle = -1.0;
   if (t >= t10 - 0.2 && t <= t11 + 0.3) {
@@ -1783,14 +1851,14 @@ export function evaluateKrakatauStoryAt(t, timeline, stickmanA, stickmanB, envSy
     [t8 + 1.2,    0.25, yOverlook + 2.00,  9.0,   0.0,  yOverlook + 0.15,  -9.5, 48],
     [t8 + 3.2,   -0.15, yOverlook + 1.95,  8.8,   0.0,  yOverlook + 0.10, -10.5, 48],
     // 9. abu_global: steady, clean documentary framing of ENTIRE 3D Earth Globe + sulfur haze in pure ash sky!
-    [t9 + 1.2,    0.00, 7.20,              8.70,  0.0,  7.75,               -2.8, 46],
-    [t9 + 4.4,    0.28, 7.20,              8.65,  0.0,  7.75,               -2.8, 46],
+    [t9 + 0.9,    0.00, 7.20,              8.70,  0.0,  7.75,               -2.8, 46],
+    [t9 + 4.4,    0.20, 7.20,              8.66,  0.0,  7.75,               -2.8, 46],
     // 10. gelombang_kejut: smooth slow orbit around ENTIRE Globe showing 7x atmospheric shockwaves!
     [t10 + 1.4,  -0.55, 7.25,              8.55,  0.0,  7.75,               -2.8, 46],
     [t10 + 3.0,  -0.95, 7.30,              8.50,  0.0,  7.75,               -2.8, 46],
-    // 11. senja_merah: solemn centered framing of blood-red volcanic sunset over Sunda Strait + BOTH witnesses
-    [t11 + 1.6,  -0.25, yOverlook + 2.15,  9.2,   0.2,  yOverlook + 2.10, -24.0, 48],
-    [t11 + 4.0,   0.15, yOverlook + 2.15,  9.2,   0.2,  yOverlook + 2.10, -24.0, 48],
+    // 11. senja_merah: steady solemn centered framing of blood-red volcanic sunset + BOTH witnesses
+    [t11 + 0.9,  -0.12, yOverlook + 2.15,  9.2,   0.15, yOverlook + 2.10, -24.0, 48],
+    [t11 + 4.0,   0.08, yOverlook + 2.15,  9.2,   0.15, yOverlook + 2.10, -24.0, 48],
     // 12. anak_krakatau: panoramic unobstructed view across calm caldera onto emerging Anak Krakatau cone
     [t12 + 1.4,   0.35, yOverlook + 2.65,  1.6,  -0.4,  2.55,              -40.0, 45],
     [t12 + 3.4,   0.65, yOverlook + 2.50,  1.8,  -0.4,  2.75,              -40.0, 45],
@@ -1801,7 +1869,7 @@ export function evaluateKrakatauStoryAt(t, timeline, stickmanA, stickmanB, envSy
 
   const [camXBase, camYBase, camZBase, tx, ty, tz, fov] = sampleSplineKeys(camKeys, t);
 
-  // Brief, damped, low-frequency camera shake ONLY at ledakan peak (zero shake during abu_global!)
+  // Brief, damped, low-frequency camera shake ONLY at ledakan peak (zero shake during abu_global & senja_merah!)
   let shakeX = 0, shakeY = 0;
   if (t >= t3 && t < t3 + 1.35) {
     const d = 1.0 - (t - t3) / 1.35;
@@ -1833,6 +1901,8 @@ export function evaluateKrakatauStoryAt(t, timeline, stickmanA, stickmanB, envSy
     seaEmissive,
     dirIntensity,
     dirColor,
+    hemiSkyColor,
+    hemiGroundColor,
     hemiIntensity,
     sunOpacity,
     sunColor,
@@ -1854,6 +1924,18 @@ export function evaluateKrakatauStoryAt(t, timeline, stickmanA, stickmanB, envSy
     seaChoppiness,
   });
 
+  // Lock character shading band with hysteresis during senja_merah so Bima's tunic stays
+  // rock-steady twilight blue (zero bright-blue <-> dark-silhouette cel/shadow flipping!)
+  const senjaShadingLock =
+    redWin > 0.01
+      ? {
+          weight: redWin,
+          tintHex: 0x5c2432,
+          bandFloor: 0.38,
+          disableSelfReceive: true,
+        }
+      : null;
+
   // Apply Raka & Bima states with exact world-space foot ground clamping on KRAKATAU_HEIGHT_GRID!
   if (showCharacters) {
     stickmanA.applyState({
@@ -1871,6 +1953,7 @@ export function evaluateKrakatauStoryAt(t, timeline, stickmanA, stickmanB, envSy
       badge: aBadge,
       blinkSeed: 0.7,
       getHeightFn: getKrakatauTerrainHeight,
+      shadingLock: senjaShadingLock,
     });
 
     stickmanB.applyState({
@@ -1888,6 +1971,7 @@ export function evaluateKrakatauStoryAt(t, timeline, stickmanA, stickmanB, envSy
       badge: bBadge,
       blinkSeed: 2.3,
       getHeightFn: getKrakatauTerrainHeight,
+      shadingLock: senjaShadingLock,
     });
   }
 }

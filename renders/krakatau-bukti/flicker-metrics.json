@@ -1,29 +1,331 @@
 {
-  "abu_global_8f": {
-    "frames": 8,
-    "pairs": 7,
-    "full_mean_abs_diff": 0.0343,
-    "full_max_abs_diff": 0.0617,
-    "sky_mean_abs_diff": 0.01,
-    "sky_max_abs_diff": 0.0205,
-    "per_pair_full": [
-      0.0393,
-      0.0235,
-      0.0132,
-      0.0206,
-      0.0338,
-      0.048,
-      0.0617
-    ],
-    "per_pair_sky": [
-      0.0108,
-      0.0046,
-      0.0007,
-      0.0059,
-      0.0112,
-      0.0162,
-      0.0205
-    ]
+  "senja_merah": {
+    "mid_steady_8f_fix_54_80": {
+      "frames": 8,
+      "pairs": 7,
+      "sky_mean_abs_diff": 0.016,
+      "sky_max_abs_diff": 0.0172,
+      "full_mean_abs_diff": 0.1542,
+      "full_max_abs_diff": 0.1702,
+      "per_pair_sky": [
+        0.0149,
+        0.0155,
+        0.0165,
+        0.0172,
+        0.0153,
+        0.0155,
+        0.0172
+      ],
+      "per_pair_full": [
+        0.1702,
+        0.1631,
+        0.1609,
+        0.1542,
+        0.1474,
+        0.1439,
+        0.1396
+      ],
+      "roi_mean_abs_diff": 1.0728,
+      "roi_max_abs_diff": 1.2832,
+      "roi_rgb_per_frame": [
+        [
+          64.87,
+          77.11,
+          100.71
+        ],
+        [
+          65.05,
+          77.12,
+          100.61
+        ],
+        [
+          65.2,
+          77.12,
+          100.53
+        ],
+        [
+          65.37,
+          77.16,
+          100.49
+        ],
+        [
+          65.52,
+          77.21,
+          100.47
+        ],
+        [
+          65.65,
+          77.26,
+          100.47
+        ],
+        [
+          65.77,
+          77.32,
+          100.49
+        ],
+        [
+          65.86,
+          77.35,
+          100.51
+        ]
+      ]
+    },
+    "early_settle_8f_fix_53_20": {
+      "frames": 8,
+      "pairs": 7,
+      "sky_mean_abs_diff": 0.0677,
+      "sky_max_abs_diff": 0.1059,
+      "full_mean_abs_diff": 0.932,
+      "full_max_abs_diff": 1.4217,
+      "per_pair_sky": [
+        0.1059,
+        0.0909,
+        0.0774,
+        0.063,
+        0.0479,
+        0.0459,
+        0.0426
+      ],
+      "per_pair_full": [
+        1.4217,
+        1.2383,
+        1.0417,
+        0.851,
+        0.6885,
+        0.6519,
+        0.6313
+      ],
+      "roi_mean_abs_diff": 5.8737,
+      "roi_max_abs_diff": 8.4607,
+      "roi_rgb_per_frame": [
+        [
+          78.39,
+          96.8,
+          126.29
+        ],
+        [
+          76.51,
+          96.35,
+          126.9
+        ],
+        [
+          74.8,
+          95.86,
+          127.3
+        ],
+        [
+          73.29,
+          95.42,
+          127.61
+        ],
+        [
+          72.0,
+          95.02,
+          127.81
+        ],
+        [
+          70.77,
+          94.61,
+          127.9
+        ],
+        [
+          69.7,
+          94.29,
+          128.08
+        ],
+        [
+          68.75,
+          94.03,
+          128.25
+        ]
+      ]
+    },
+    "old_master_05fbb7f_mid_54_60": {
+      "frames": 8,
+      "sky_mean_abs_diff": 0.0042,
+      "sky_max_abs_diff": 0.0063,
+      "full_mean_abs_diff": 1.1528,
+      "full_max_abs_diff": 2.1351
+    },
+    "old_master_05fbb7f_early_53_20": {
+      "frames": 8,
+      "sky_mean_abs_diff": 0.3788,
+      "sky_max_abs_diff": 0.5713,
+      "full_mean_abs_diff": 2.5418,
+      "full_max_abs_diff": 2.8485
+    },
+    "delta_mid_vs_old_master": {
+      "sky_mean_abs_diff": 0.0118,
+      "full_mean_abs_diff": -0.9986
+    },
+    "delta_early_vs_old_master": {
+      "sky_mean_abs_diff": -0.3111,
+      "full_mean_abs_diff": -1.6098
+    }
+  },
+  "abu_global": {
+    "mid_steady_8f_fix_44_50": {
+      "frames": 8,
+      "pairs": 7,
+      "sky_mean_abs_diff": 0.032,
+      "sky_max_abs_diff": 0.0459,
+      "full_mean_abs_diff": 0.1491,
+      "full_max_abs_diff": 0.2007,
+      "per_pair_sky": [
+        0.018,
+        0.0231,
+        0.0272,
+        0.0319,
+        0.0367,
+        0.0411,
+        0.0459
+      ],
+      "per_pair_full": [
+        0.0947,
+        0.1149,
+        0.1318,
+        0.1503,
+        0.1683,
+        0.1828,
+        0.2007
+      ],
+      "roi_mean_abs_diff": 0.413,
+      "roi_max_abs_diff": 0.5514,
+      "roi_rgb_per_frame": [
+        [
+          60.07,
+          87.67,
+          81.49
+        ],
+        [
+          60.06,
+          87.63,
+          81.47
+        ],
+        [
+          60.03,
+          87.57,
+          81.44
+        ],
+        [
+          60.0,
+          87.51,
+          81.4
+        ],
+        [
+          59.96,
+          87.43,
+          81.35
+        ],
+        [
+          59.91,
+          87.33,
+          81.3
+        ],
+        [
+          59.86,
+          87.23,
+          81.25
+        ],
+        [
+          59.79,
+          87.12,
+          81.19
+        ]
+      ]
+    },
+    "ramp_8f_fix_43_20": {
+      "frames": 8,
+      "pairs": 7,
+      "sky_mean_abs_diff": 0.407,
+      "sky_max_abs_diff": 0.4922,
+      "full_mean_abs_diff": 0.9375,
+      "full_max_abs_diff": 1.0524,
+      "per_pair_sky": [
+        0.4922,
+        0.4544,
+        0.427,
+        0.4029,
+        0.3808,
+        0.3573,
+        0.3346
+      ],
+      "per_pair_full": [
+        1.0524,
+        1.0025,
+        0.9658,
+        0.9346,
+        0.903,
+        0.8686,
+        0.8355
+      ],
+      "roi_mean_abs_diff": 2.5263,
+      "roi_max_abs_diff": 2.8078,
+      "roi_rgb_per_frame": [
+        [
+          53.83,
+          77.67,
+          75.53
+        ],
+        [
+          54.16,
+          78.18,
+          75.9
+        ],
+        [
+          54.54,
+          78.7,
+          76.24
+        ],
+        [
+          54.83,
+          79.16,
+          76.57
+        ],
+        [
+          55.11,
+          79.61,
+          76.9
+        ],
+        [
+          55.37,
+          80.04,
+          77.21
+        ],
+        [
+          55.62,
+          80.47,
+          77.51
+        ],
+        [
+          55.86,
+          80.87,
+          77.79
+        ]
+      ]
+    },
+    "old_master_05fbb7f_mid_44_50": {
+      "frames": 8,
+      "sky_mean_abs_diff": 0.01,
+      "sky_max_abs_diff": 0.0205,
+      "full_mean_abs_diff": 0.0343,
+      "full_max_abs_diff": 0.0617
+    },
+    "old_master_05fbb7f_ramp_43_20": {
+      "frames": 8,
+      "sky_mean_abs_diff": 1.1295,
+      "sky_max_abs_diff": 1.4049,
+      "full_mean_abs_diff": 1.8972,
+      "full_max_abs_diff": 2.2607
+    },
+    "delta_mid_vs_old_master": {
+      "sky_mean_abs_diff": 0.022,
+      "full_mean_abs_diff": 0.1148
+    },
+    "delta_ramp_vs_old_master": {
+      "sky_mean_abs_diff": -0.7225,
+      "full_mean_abs_diff": -0.9597
+    }
   },
   "baseline_bcbb8eb_8f": {
     "frames": 8,
@@ -50,7 +352,5 @@
       4.1703,
       3.6819
     ]
-  },
-  "delta_sky_mean_abs_diff": -3.1608,
-  "delta_full_mean_abs_diff": -3.5415
+  }
 }
