@@ -209,11 +209,18 @@ function addOutline(mesh, thickness = 1.07, color = 0x10131c) {
   const outlineMat = new THREE.MeshBasicMaterial({
     color,
     side: THREE.BackSide,
+    polygonOffset: true,
+    polygonOffsetFactor: 2,
+    polygonOffsetUnits: 2,
   });
   const outline = new THREE.Mesh(mesh.geometry, outlineMat);
   outline.scale.setScalar(thickness);
   outline.castShadow = false;
   outline.receiveShadow = false;
+  outline.frustumCulled = false;
+  outline.renderOrder = 2;
+  mesh.renderOrder = 1;
+  mesh.frustumCulled = false;
   mesh.add(outline);
   return outline;
 }
@@ -522,6 +529,7 @@ export class Stickman3D {
     this.hatType = options.hatType || 'beanie';
     this.hatColor = this.isGrey ? 0x7f8796 : options.hatColor ?? 0xb73d31;
     this.accentColor = this.isGrey ? 0xc8ced8 : options.accentColor ?? 0xf6c945;
+    this.enableBodyReceiveShadow = options.receiveShadow ?? true;
 
     this.root = new THREE.Group();
     this.bodyGroup = new THREE.Group();
@@ -596,7 +604,8 @@ export class Stickman3D {
     const torsoMesh = new THREE.Mesh(torsoGeo, tunicMat);
     torsoMesh.position.y = 0.34;
     torsoMesh.castShadow = true;
-    torsoMesh.receiveShadow = true;
+    torsoMesh.receiveShadow = this.enableBodyReceiveShadow;
+    torsoMesh.frustumCulled = false;
     if (!this.isGrey) addOutline(torsoMesh, 1.075, inkColor);
     this.torsoPivot.add(torsoMesh);
     this.torsoMesh = torsoMesh;
@@ -634,7 +643,8 @@ export class Stickman3D {
     const headMesh = new THREE.Mesh(headGeo, headBaseMat);
     headMesh.scale.set(1.03, 0.96, 0.95);
     headMesh.castShadow = true;
-    headMesh.receiveShadow = true;
+    headMesh.receiveShadow = this.enableBodyReceiveShadow;
+    headMesh.frustumCulled = false;
     if (!this.isGrey) addOutline(headMesh, 1.075, inkColor);
     this.headGroup.add(headMesh);
     this.headMesh = headMesh;
@@ -804,6 +814,14 @@ export class Stickman3D {
     ];
     this._tmpFootWorld = new THREE.Vector3();
     this._lastFaceState = null;
+
+    // Disable frustum culling across all animated character parts so dynamic pose/scale
+    // transforms can never drop torso/head/limb meshes against stale bounding spheres.
+    this.root.traverse((obj) => {
+      if (obj.isMesh || obj.isSprite) {
+        obj.frustumCulled = false;
+      }
+    });
 
     this.drawFace('neutral', 0, 0, 0, 0, 0);
   }
@@ -1056,49 +1074,30 @@ export class Stickman3D {
   }
 
   /**
-   * Stabilize character body shading band during high-contrast twilight beats (e.g. senja_merah)
-   * using hysteresis deadband + quantized band state (same pattern as bcbb8eb face quantization).
-   * Prevents frame-to-frame flipping between bright tunic color and dark shadow silhouette while
-   * keeping ground castShadow intact and leaving full/short modes untouched when shadingLock is null.
+   * Stabilize character body shading band during high-contrast twilight beats (e.g. senja_merah).
+   * Stateless and strictly clamped so parallel render workers always produce identical results,
+   * base diffuse colors can never become zero/black, and receiveShadow is never toggled at runtime.
    */
   applyShadingLock(shadingLock = null) {
     if (this.isGrey) return;
-    const rawWeight = shadingLock ? clamp(shadingLock.weight ?? 0, 0, 1) : 0;
-    const tintHex = shadingLock?.tintHex ?? 0x5c2432;
-    const bandFloor = shadingLock?.bandFloor ?? 0.36;
-    const disableSelfReceive = shadingLock ? Boolean(shadingLock.disableSelfReceive ?? rawWeight > 0.12) : false;
 
-    const prev = this._shadingState;
-    if (
-      prev &&
-      Math.abs(rawWeight - prev.rawWeight) < 0.018 &&
-      prev.tintHex === tintHex &&
-      Math.abs(bandFloor - prev.bandFloor) < 0.015 &&
-      prev.disableSelfReceive === disableSelfReceive
-    ) {
-      return;
-    }
+    // Always keep core body/head/hat meshes & diffuse colors valid and visible
+    this.torsoMesh.visible = true;
+    this.headMesh.visible = true;
+    this.tunicMat.visible = true;
+    this.headBaseMat.visible = true;
+    this.hatMat.visible = true;
+    this.tunicMat.color.copy(this._baseTunicColor);
+    this.headBaseMat.color.copy(this._baseHeadColor);
+    this.hatMat.color.copy(this._baseHatColor);
 
-    // Hysteresis on receiveShadow toggle (enter disable at > 0.15, re-enable at < 0.06)
-    let effReceiveShadow = !disableSelfReceive;
-    if (prev) {
-      if (!prev.receiveShadow && rawWeight > 0.06) effReceiveShadow = false;
-      else if (prev.receiveShadow && rawWeight < 0.15) effReceiveShadow = true;
-    }
+    const rawW = shadingLock && Number.isFinite(shadingLock.weight) ? shadingLock.weight : 0;
+    const w = clamp(rawW, 0, 1);
+    const rawFloor = shadingLock && Number.isFinite(shadingLock.bandFloor) ? shadingLock.bandFloor : 0.36;
+    const bandFloor = clamp(rawFloor, 0, 0.85);
+    const tintHex = shadingLock && Number.isFinite(shadingLock.tintHex) ? shadingLock.tintHex : 0x5c2432;
 
-    const qWeight = Math.round(rawWeight * 50) / 50;
-    this._shadingState = {
-      rawWeight: qWeight,
-      tintHex,
-      bandFloor,
-      disableSelfReceive,
-      receiveShadow: effReceiveShadow,
-    };
-
-    this.torsoMesh.receiveShadow = effReceiveShadow;
-    this.headMesh.receiveShadow = effReceiveShadow;
-
-    if (qWeight <= 0.001) {
+    if (w <= 0.001) {
       this.tunicMat.emissive.setHex(0x000000);
       this.tunicMat.emissiveIntensity = 0.0;
       this.tunicMat.roughness = 0.62;
@@ -1112,14 +1111,14 @@ export class Stickman3D {
     // Lock body/hat/head into a smooth, harmonious twilight shading band (no bright <-> dark flipping!)
     this._shadingTmpCol.setHex(tintHex);
     this.tunicMat.emissive.copy(this._baseTunicColor).lerp(this._shadingTmpCol, 0.28);
-    this.tunicMat.emissiveIntensity = qWeight * bandFloor;
-    this.tunicMat.roughness = lerp(0.62, 0.88, qWeight);
+    this.tunicMat.emissiveIntensity = w * bandFloor;
+    this.tunicMat.roughness = lerp(0.62, 0.88, w);
 
     this.hatMat.emissive.copy(this._baseHatColor).lerp(this._shadingTmpCol, 0.26);
-    this.hatMat.emissiveIntensity = qWeight * (bandFloor * 0.82);
+    this.hatMat.emissiveIntensity = w * (bandFloor * 0.82);
 
     this.headBaseMat.emissive.copy(this._baseHeadColor).lerp(this._shadingTmpCol, 0.35);
-    this.headBaseMat.emissiveIntensity = qWeight * 0.18;
+    this.headBaseMat.emissiveIntensity = w * 0.18;
   }
 
   /**

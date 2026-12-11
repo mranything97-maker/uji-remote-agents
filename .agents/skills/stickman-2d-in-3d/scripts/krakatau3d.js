@@ -240,6 +240,12 @@ function makeEarthMapTexture(isGrey) {
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
   return tex;
 }
 
@@ -1013,26 +1019,61 @@ export function buildKrakatauEnvironment(scene, mode = 'final') {
   }
 
   // --- 3D Earth Globe Prop + Unified Sulfur Haze Shader + 7x Shockwave Rings ---
-  // Strict explicit renderOrder (10 -> 11 -> 12 -> 13..16) and fog:false prevent co-centered
-  // transparent painter-sort tie flips and guarantee zero 1-frame brown-disc ash overlay jumps!
+  // Strict explicit renderOrder (10 -> 11 -> 12 -> 13..16), frustumCulled=false on all globe
+  // parts, dedicated self-contained ShaderMaterial on earthMesh (zero PBR/shadow-map/dual-sampler
+  // hazard), and depthWrite=false on haze/atmo/waves eliminate 1-frame earthMesh dropouts completely.
   const globeGroup = new THREE.Group();
   globeGroup.position.set(0, 7.6, -2.8);
   globeGroup.visible = false;
+  globeGroup.frustumCulled = false;
   scene.add(globeGroup);
 
   const globeRadius = 2.15;
   const earthTex = makeEarthMapTexture(isGrey);
-  const earthMat = new THREE.MeshStandardMaterial({
-    map: earthTex,
-    emissiveMap: earthTex,
-    emissive: new THREE.Color(isGrey ? 0x606060 : 0xffffff),
-    emissiveIntensity: isGrey ? 0.18 : 0.34,
-    roughness: 0.68,
-    metalness: 0.04,
+  const earthMat = new THREE.ShaderMaterial({
+    transparent: false,
+    depthTest: true,
+    depthWrite: true,
+    side: THREE.FrontSide,
     fog: false,
+    toneMapped: true,
+    uniforms: {
+      uMap: { value: earthTex },
+      uLightDir: { value: new THREE.Vector3(0.36, 0.54, 0.76).normalize() },
+      uBrightness: { value: isGrey ? 0.92 : 1.0 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vNormalWorld;
+      void main() {
+        vUv = uv;
+        vNormalWorld = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D uMap;
+      uniform vec3 uLightDir;
+      uniform float uBrightness;
+      varying vec2 vUv;
+      varying vec3 vNormalWorld;
+      void main() {
+        vec3 albedo = texture2D(uMap, vUv).rgb;
+        vec3 n = normalize(vNormalWorld);
+        float ndl = max(dot(n, normalize(uLightDir)), 0.0);
+        float hemi = mix(0.30, 0.50, n.y * 0.5 + 0.5);
+        float shade = (0.34 + hemi * 0.44 + ndl * 0.62) * uBrightness;
+        gl_FragColor = vec4(albedo * shade, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
   });
   const earthMesh = new THREE.Mesh(new THREE.SphereGeometry(globeRadius, 48, 32), earthMat);
   earthMesh.renderOrder = 10;
+  earthMesh.castShadow = false;
+  earthMesh.receiveShadow = false;
+  earthMesh.frustumCulled = false;
   // Rotate so Sunda Strait (lon ~105.4°E) faces clearly toward the camera!
   earthMesh.rotation.y = -Math.PI * 0.5 - THREE.MathUtils.degToRad(105.42);
   globeGroup.add(earthMesh);
@@ -1043,19 +1084,26 @@ export function buildKrakatauEnvironment(scene, mode = 'final') {
     transparent: true,
     opacity: 0.18,
     side: THREE.BackSide,
+    depthTest: true,
     depthWrite: false,
     fog: false,
   });
   const atmoMesh = new THREE.Mesh(new THREE.SphereGeometry(globeRadius * 1.07, 36, 24), atmoMat);
   atmoMesh.renderOrder = 11;
+  atmoMesh.castShadow = false;
+  atmoMesh.receiveShadow = false;
+  atmoMesh.frustumCulled = false;
   globeGroup.add(atmoMesh);
 
-  // Single unified feathered sulfur-ash haze shell (replaces dual untextured brown spheres!)
-  // Combines smooth equatorial sulfur-dust band + soft Fresnel limb haze; continents always stay crisp.
+  // Single unified feathered sulfur-ash haze shell (strictly depthWrite:false, depthTest:true,
+  // renderOrder=12, frustumCulled=false; never toggled independently while globe is visible).
   const sulfurHazeMat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     depthTest: true,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
     fog: false,
     side: THREE.FrontSide,
     uniforms: {
@@ -1085,6 +1133,7 @@ export function buildKrakatauEnvironment(scene, mode = 'final') {
       varying vec3 vViewDir;
       varying vec3 vLocalDir;
       void main() {
+        if (uSulfurAlpha <= 0.001) discard;
         float ndv = clamp(dot(normalize(vNormalView), normalize(vViewDir)), 0.0, 1.0);
         float fresnel = pow(1.0 - ndv, 2.0);
         // Smooth Gaussian equatorial volcanic sulfur band (zero hard edges!)
@@ -1093,17 +1142,20 @@ export function buildKrakatauEnvironment(scene, mode = 'final') {
         float wisp = 0.88 + 0.12 * sin(lon * 2.0 - uPhase) * cos(vLocalDir.y * 3.0 + uPhase * 0.4);
         vec3 col = mix(uColorBand, uColorLimb, fresnel * 0.65);
         // Strictly capped alpha so continents & Sunda Strait marker never wash into a flat brown disc
-        float alpha = uSulfurAlpha * clamp(latBand * 0.25 * wisp + fresnel * 0.34, 0.0, 0.44);
+        float alpha = clamp(uSulfurAlpha, 0.0, 1.0) * clamp(latBand * 0.25 * wisp + fresnel * 0.34, 0.0, 0.44);
         gl_FragColor = vec4(col, alpha);
       }
     `,
   });
   const sulfurHazeMesh = new THREE.Mesh(
-    new THREE.SphereGeometry(globeRadius * 1.095, 48, 32),
+    new THREE.SphereGeometry(globeRadius * 1.098, 48, 32),
     sulfurHazeMat
   );
   sulfurHazeMesh.renderOrder = 12;
-  sulfurHazeMesh.visible = false;
+  sulfurHazeMesh.castShadow = false;
+  sulfurHazeMesh.receiveShadow = false;
+  sulfurHazeMesh.frustumCulled = false;
+  sulfurHazeMesh.visible = true;
   globeGroup.add(sulfurHazeMesh);
 
   // Axis aligned to Krakatau point on globe (for spherical-cap shockwaves wrapping Earth 7x!)
@@ -1119,11 +1171,13 @@ export function buildKrakatauEnvironment(scene, mode = 'final') {
       transparent: true,
       opacity: 0.0,
       blending: THREE.AdditiveBlending,
+      depthTest: true,
       depthWrite: false,
       fog: false,
     });
     const wRing = new THREE.Mesh(new THREE.TorusGeometry(1.0, 0.042, 12, 64), wMat);
     wRing.renderOrder = 13 + i;
+    wRing.frustumCulled = false;
     wRing.visible = false;
     waveAxisGroup.add(wRing);
     globeWaves.push({ mesh: wRing, mat: wMat, idx: i });
@@ -1133,7 +1187,27 @@ export function buildKrakatauEnvironment(scene, mode = 'final') {
   const globeLight = new THREE.PointLight(0xe6f0fa, 0.0, 28, 1.3);
   globeLight.position.set(3.2, 10.2, 5.4);
   scene.add(globeLight);
-  let lastSulfurAlpha = -1.0;
+
+  // Disable frustum culling across all animated/dynamic environment meshes so stale bounding
+  // spheres during scaling/translation/deforming passes can never drop a mesh for 1 frame.
+  for (const grp of [
+    skyDome,
+    sunSprite,
+    oceanMesh,
+    shoreFoam,
+    volcanoGroup,
+    anakGroup,
+    birdGroup,
+    tsunamiGroup,
+    villageGroup,
+    lanternGroup,
+    globeGroup,
+  ]) {
+    grp.traverse((obj) => {
+      if (obj.isMesh || obj.isSprite) obj.frustumCulled = false;
+    });
+  }
+  for (const r of shockRings) r.mesh.frustumCulled = false;
 
   // Reusable color objects (zero per-frame allocation)
   const colTop = new THREE.Color();
@@ -1410,6 +1484,9 @@ export function buildKrakatauEnvironment(scene, mode = 'final') {
       // 11. 3D Earth Globe Prop + Unified Sulfur Haze Shader + 7x Atmospheric Shockwave Rings
       if (globeAlpha > 0.005) {
         globeGroup.visible = true;
+        earthMesh.visible = true;
+        atmoMesh.visible = true;
+        sulfurHazeMesh.visible = true;
         const sc = easeOutCubic(clamp(globeAlpha, 0, 1));
         globeGroup.scale.setScalar(Math.max(0.01, sc));
         globeGroup.position.y = lerp(5.4, 7.6, sc);
@@ -1417,13 +1494,8 @@ export function buildKrakatauEnvironment(scene, mode = 'final') {
         earthMesh.rotation.y = -Math.PI * 0.5 - THREE.MathUtils.degToRad(105.42) + Math.sin(t * 0.14) * 0.14;
         globeLight.intensity = sc * 3.6;
 
-        // Hysteresis-stabilized continuous sulfur haze (single shader layer, strict renderOrder=12, zero brown-disc jumps!)
-        const targetSulfur = clamp(sulfurAlpha, 0, 1);
-        if (lastSulfurAlpha < 0 || Math.abs(targetSulfur - lastSulfurAlpha) >= 0.0025 || targetSulfur === 0 || targetSulfur === 1) {
-          lastSulfurAlpha = targetSulfur;
-        }
-        const effSulfur = lastSulfurAlpha * sc;
-        sulfurHazeMesh.visible = effSulfur > 0.001;
+        // Stateless continuous sulfur haze (100% deterministic across parallel workers, zero visibility toggle)
+        const effSulfur = clamp(sulfurAlpha, 0, 1) * sc;
         sulfurHazeMat.uniforms.uSulfurAlpha.value = effSulfur;
         sulfurHazeMat.uniforms.uPhase.value = t * 0.16;
 
@@ -1449,9 +1521,9 @@ export function buildKrakatauEnvironment(scene, mode = 'final') {
         }
       } else {
         globeGroup.visible = false;
-        sulfurHazeMesh.visible = false;
+        sulfurHazeMat.uniforms.uSulfurAlpha.value = 0.0;
         globeLight.intensity = 0;
-        lastSulfurAlpha = 0.0;
+        for (const gw of globeWaves) gw.mesh.visible = false;
       }
 
       // 12. Anak Krakatau (1927) Emerging from Calm Caldera
@@ -1508,9 +1580,9 @@ export function evaluateKrakatauStoryAt(t, timeline, stickmanA, stickmanB, envSy
   const uTsunami = smootherstep(t6 - 0.3, t6 + 0.7, t);
   const uPesisir = smootherstep(t7 - 0.25, t7 + 0.6, t);
   const uKorban = smootherstep(t8 - 0.5, t8 + 1.0, t);
-  const uAbu = smootherstep(t9 - 0.5, t9 + 0.70, t);
+  const uAbu = smootherstep(t9 - 0.65, t9 - 0.05, t);
   const uGel = smootherstep(t10 - 0.4, t10 + 0.7, t);
-  const uSenja = smootherstep(t11 - 0.5, t11 + 0.70, t);
+  const uSenja = smootherstep(t11 - 0.65, t11 - 0.05, t);
   const uAnak = smootherstep(t12 - 0.45, t12 + 1.05, t);
   const uPenutup = smootherstep(t13 - 0.5, t13 + 1.1, t);
 
@@ -1663,11 +1735,11 @@ export function evaluateKrakatauStoryAt(t, timeline, stickmanA, stickmanB, envSy
   const lanternAlpha =
     smootherstep(t8 - 0.2, t8 + 1.1, t) * (1.0 - smootherstep(t9 - 0.3, t9 + 0.6, t));
 
-  // Smooth, monotonic Globe & Sulfur Ash transitions (no 1-frame overlay jumps!)
+  // Smooth, monotonic Globe & Sulfur Ash transitions (fully settled by beat start t9 & cleared cleanly before t11!)
   const globeAlpha =
-    smootherstep(t9 - 0.25, t9 + 0.75, t) * (1.0 - smootherstep(t11 - 0.55, t11 + 0.35, t));
+    smootherstep(t9 - 0.58, t9 - 0.05, t) * (1.0 - smootherstep(t11 - 0.62, t11 - 0.12, t));
   const sulfurAlpha =
-    smootherstep(t9 - 0.05, t9 + 0.95, t) * (1.0 - smootherstep(t10 + 0.25, t10 + 1.25, t));
+    smootherstep(t9 - 0.35, t9 + 0.45, t) * (1.0 - smootherstep(t10 + 0.25, t10 + 1.25, t));
 
   let globeWaveCycle = -1.0;
   if (t >= t10 - 0.2 && t <= t11 + 0.3) {
@@ -1779,7 +1851,7 @@ export function evaluateKrakatauStoryAt(t, timeline, stickmanA, stickmanB, envSy
     bPose = makeIdlePose(t, 2.1);
     aExpr = 'worried'; bExpr = 'worried';
     aLook = tsunamiLookPos; bLook = tsunamiLookPos;
-  } else if (t < t9) {
+  } else if (t < t9 - 0.12) {
     // Seg 8 (korban): Respectful memorial beat by highland coastal terrace overlooking floating lanterns
     ax = -0.68; az = 1.95; aYaw = Math.PI - 0.22;
     bx = 0.68;  bz = 2.02; bYaw = Math.PI + 0.22;
@@ -1787,7 +1859,7 @@ export function evaluateKrakatauStoryAt(t, timeline, stickmanA, stickmanB, envSy
     bPose = makeSolemnBowPose(t, 1.6);
     aExpr = 'solemn'; bExpr = 'solemn';
     aLook = lanternLookPos; bLook = lanternLookPos;
-  } else if (t < t11) {
+  } else if (t < t11 - 0.10) {
     // Seg 9-10 (abu_global & gelombang_kejut): Focus entirely on 3D Globe prop & ash sky
     showCharacters = false;
     ax = -0.68; az = 1.95;
@@ -1828,6 +1900,8 @@ export function evaluateKrakatauStoryAt(t, timeline, stickmanA, stickmanB, envSy
   const yOverlook = getKrakatauTerrainHeight(0, 2.0);
   const yRetreatMid = getKrakatauTerrainHeight(0, 5.2);
   const yRetreatTop = getKrakatauTerrainHeight(0, 7.6);
+  const tKorbanHoldEnd = Math.max(t8 + 2.2, t9 - 1.05);
+  const tGelHoldEnd = Math.min(t11 - 0.95, t10 + 3.0);
 
   const camKeys = [
     // 1. asap_awal: centered behind Raka & Bima framing calm Sunda Strait + conical Krakatau + thin smoke
@@ -1849,16 +1923,16 @@ export function evaluateKrakatauStoryAt(t, timeline, stickmanA, stickmanB, envSy
     [t7 + 2.6,    0.20, 5.75,              4.0,   0.2,  0.80,               -6.4, 52],
     // 8. korban: serene twilight memorial framing lanterns floating on dark sea + BOTH respectful witnesses
     [t8 + 1.2,    0.25, yOverlook + 2.00,  9.0,   0.0,  yOverlook + 0.15,  -9.5, 48],
-    [t8 + 3.2,   -0.15, yOverlook + 1.95,  8.8,   0.0,  yOverlook + 0.10, -10.5, 48],
+    [tKorbanHoldEnd, -0.15, yOverlook + 1.95, 8.8, 0.0, yOverlook + 0.10, -10.5, 48],
     // 9. abu_global: steady, clean documentary framing of ENTIRE 3D Earth Globe + sulfur haze in pure ash sky!
-    [t9 + 0.9,    0.00, 7.20,              8.70,  0.0,  7.75,               -2.8, 46],
+    [t9 - 0.05,   0.00, 7.20,              8.70,  0.0,  7.75,               -2.8, 46],
     [t9 + 4.4,    0.20, 7.20,              8.66,  0.0,  7.75,               -2.8, 46],
     // 10. gelombang_kejut: smooth slow orbit around ENTIRE Globe showing 7x atmospheric shockwaves!
     [t10 + 1.4,  -0.55, 7.25,              8.55,  0.0,  7.75,               -2.8, 46],
-    [t10 + 3.0,  -0.95, 7.30,              8.50,  0.0,  7.75,               -2.8, 46],
+    [tGelHoldEnd,-0.95, 7.30,              8.50,  0.0,  7.75,               -2.8, 46],
     // 11. senja_merah: steady solemn centered framing of blood-red volcanic sunset + BOTH witnesses
-    [t11 + 0.9,  -0.12, yOverlook + 2.15,  9.2,   0.15, yOverlook + 2.10, -24.0, 48],
-    [t11 + 4.0,   0.08, yOverlook + 2.15,  9.2,   0.15, yOverlook + 2.10, -24.0, 48],
+    [t11 - 0.05, -0.12, yOverlook + 2.15,  9.2,   0.15, yOverlook + 2.10, -24.0, 48],
+    [t11 + 5.2,   0.08, yOverlook + 2.15,  9.2,   0.15, yOverlook + 2.10, -24.0, 48],
     // 12. anak_krakatau: panoramic unobstructed view across calm caldera onto emerging Anak Krakatau cone
     [t12 + 1.4,   0.35, yOverlook + 2.65,  1.6,  -0.4,  2.55,              -40.0, 45],
     [t12 + 3.4,   0.65, yOverlook + 2.50,  1.8,  -0.4,  2.75,              -40.0, 45],

@@ -461,6 +461,7 @@
         hatType: 'beanie',
         hatColor: 0xc24234,
         accentColor: 0xffd24d,
+        receiveShadow: !isKrakatauStory,
       });
       scene.add(stickmanA.root);
 
@@ -471,8 +472,25 @@
         hatType: 'cap',
         hatColor: 0x2270c7,
         accentColor: 0x99d9ff,
+        receiveShadow: !isKrakatauStory,
       });
       scene.add(stickmanB.root);
+
+      // Precompile all scene shaders upfront (including temporarily hidden groups such as
+      // globeGroup/sulfurHazeMesh/stickmen) so parallel shader compilation never skips a draw call.
+      if (isKrakatauStory && envSys?.globeGroup) {
+        const prevGlobeVis = envSys.globeGroup.visible;
+        envSys.globeGroup.visible = true;
+        stickmanA.root.visible = true;
+        stickmanB.root.visible = true;
+        scene.updateMatrixWorld(true);
+        renderer.compile(scene, camera);
+        envSys.globeGroup.visible = prevGlobeVis;
+      } else {
+        scene.updateMatrixWorld(true);
+        renderer.compile(scene, camera);
+      }
+      gl.finish();
 
       return webglInfo;
     };
@@ -485,7 +503,13 @@
       } else {
         evaluateStoryAt(t, currentConfig.timeline, stickmanA, stickmanB, crystalSys, envSys, camera);
       }
+      camera.updateMatrixWorld(true);
+      scene.updateMatrixWorld(true);
+      renderer.clear(true, true, true);
       renderer.render(scene, camera);
+      const gl = renderer.getContext();
+      gl.flush();
+      gl.finish();
       drawHud(t);
       return true;
     };
@@ -498,6 +522,7 @@
         outCtx = outCanvas.getContext('2d');
       }
       window.renderAt(t);
+      outCtx.clearRect(0, 0, W, H);
       outCtx.drawImage(renderer.domElement, 0, 0, W, H);
       outCtx.drawImage(hudCanvas, 0, 0, W, H);
       return outCanvas.toDataURL(mime, quality);
